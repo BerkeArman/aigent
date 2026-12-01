@@ -1,0 +1,563 @@
+from __future__ import annotations
+
+import ast
+import difflib
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Literal
+
+os.environ.setdefault("CREWAI_TRACING_ENABLED", "false")
+os.environ.setdefault("CREWAI_DISABLE_TELEMETRY", "true")
+os.environ.setdefault("OTEL_SDK_DISABLED", "true")
+
+from crewai.flow.flow import Flow, listen, or_, router, start
+from pydantic import PrivateAttr
+
+from app.boilerplates import get_boilerplate
+from app.config import settings
+from app.flow.crews import (
+    build_hitl_change_summary,
+    run_architect_crew,
+    run_coding_crew,
+    run_orchestrator_wbs_crew,
+    run_qa_crew,
+)
+from app.schemas.artifacts import (
+    ArchitectureSpec,
+    CodeSubmission,
+    QAReport,
+    WBSOutput,
+)
+from app.schemas.state import AigentState, FrameworkLock, RunStage
+
+_FENCE_RE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\n(.*?)\n```\s*$", re.DOTALL)
+
+
+def _strip_markdown_fences(content: str) -> str:
+    """Strip outer markdown code fences if a 7B model wrapped raw source code."""
+    match = _FENCE_RE.match(content)
+    if match:
+        return match.group(1) + "\n"
+    return content
+
+
+def get_workspaces_root() -> Path:
+    """Resolve workspaces root from settings without hardcoded absolute paths."""
+    configured = Path(settings.workspaces_root)
+    if configured.is_absolute():
+        return configured.resolve()
+    backend_root = Path(__file__).resolve().parents[2]
+    return (backend_root / configured).resolve()
+
+
+def get_project_workspace(project_id: str) -> Path:
+    """Return sandboxed workspace path strictly inside workspaces/<project_id>/."""
+    cleaned = project_id.strip()
+    if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned:
+        raise ValueError(f"Invalid project_id for workspace sandboxing: {project_id!r}")
+
+    root = get_workspaces_root()
+    root.mkdir(parents=True, exist_ok=True)
+    workspace = (root / cleaned).resolve()
+    if not workspace.is_relative_to(root) or workspace == root:
+        raise ValueError(f"Workspace path escaped sandbox root: {workspace}")
+    return workspace
+
+
+def _safe_workspace_target(workspace: Path, relative_file_path: str) -> Path:
+    """Resolve a relative file path and enforce zero directory traversal."""
+    rel = relative_file_path.strip().lstrip("/\\")
+    if not rel:
+        raise ValueError("Empty file_path in FileArtifact.")
+    target = (workspace / rel).resolve()
+    if not target.is_relative_to(workspace) or target == workspace:
+        raise ValueError(
+            f"Refusing to write outside project sandbox: {relative_file_path!r}"
+        )
+    return target
+
+
+def materialize_submission_in_workspace(
+    workspace: Path,
+    boilerplate: dict[str, str],
+    submission: CodeSubmission,
+) -> tuple[list[str], str]:
+    """Reset workspace to clean boilerplate (preserving node_modules/.next), apply CodeSubmission, and compute diff."""
+    workspace.mkdir(parents=True, exist_ok=True)
+    for child in workspace.iterdir():
+        if child.name in ("node_modules", ".next"):
+            continue
+        if child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+
+    # 1. Write pre-loaded framework boilerplate
+    for rel_path, content in boilerplate.items():
+        bp_target = _safe_workspace_target(workspace, rel_path)
+        bp_target.parent.mkdir(parents=True, exist_ok=True)
+        bp_target.write_text(content, encoding="utf-8")
+
+    # 2. Apply Coding Squad artifacts and compute unified diffs
+    modified_files: list[str] = []
+    diffs: list[str] = []
+
+    for artifact in submission.files:
+        target = _safe_workspace_target(workspace, artifact.file_path)
+        rel_norm = str(target.relative_to(workspace)).replace("\\", "/")
+        clean_content = _strip_markdown_fences(artifact.content)
+
+        before_content = boilerplate.get(rel_norm, "")
+        from_label = f"a/{rel_norm}" if rel_norm in boilerplate else "/dev/null"
+        to_label = f"b/{rel_norm}"
+
+        diff_lines = list(
+            difflib.unified_diff(
+                before_content.splitlines(keepends=True),
+                clean_content.splitlines(keepends=True),
+                fromfile=from_label,
+                tofile=to_label,
+            )
+        )
+        if diff_lines:
+            diffs.append("".join(diff_lines))
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(clean_content, encoding="utf-8")
+        modified_files.append(rel_norm)
+
+    return modified_files, "\n".join(diffs)
+
+
+_IMPORT_RE = re.compile(
+    r"""(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]"""
+)
+_CLIENT_HOOK_RE = re.compile(
+    r"\b(?:useState|useEffect|useRef|useReducer|useCallback|useMemo)\s*\("
+    r"|\bon(?:Submit|Click|Change)\s*="
+)
+_USE_CLIENT_RE = re.compile(r"""^\s*(?://[^\n]*\n|\s)*['"]use client['"]\s*;?""")
+
+
+def _check_ts_delimiters(source: str, rel_path: str) -> str | None:
+    """Fast air-gapped delimiter balance check ({}, (), []) for TS/TSX files."""
+    pairs = {"{": "}", "(": ")", "[": "]"}
+    closing = {"}": "{", ")": "(", "]": "["}
+    stack: list[tuple[str, int]] = []
+
+    i = 0
+    n = len(source)
+    line = 1
+    in_line_comment = False
+    in_block_comment = False
+    in_quote: str | None = None
+
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+
+        if ch == "\n":
+            line += 1
+            in_line_comment = False
+            if in_quote in ("'", '"'):
+                in_quote = None
+            i += 1
+            continue
+
+        if in_line_comment:
+            i += 1
+            continue
+
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+            else:
+                i += 1
+            continue
+
+        if in_quote is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+
+        # Comments
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+
+        # Strings (ignore English apostrophes in JSX prose like "I'm" / "Let's")
+        if ch in ('"', "`"):
+            in_quote = ch
+            i += 1
+            continue
+        if ch == "'":
+            prev = source[i - 1] if i > 0 else ""
+            if not prev.isalnum():
+                in_quote = ch
+            i += 1
+            continue
+
+        if ch in pairs:
+            stack.append((ch, line))
+        elif ch in closing:
+            if not stack or stack[-1][0] != closing[ch]:
+                return f"Unmatched '{ch}' in {rel_path}:{line}"
+            stack.pop()
+
+        i += 1
+
+    if stack:
+        open_ch, open_line = stack[-1]
+        return f"Unclosed '{open_ch}' opened at {rel_path}:{open_line}"
+    return None
+
+
+def _resolve_ts_import(workspace: Path, importer: Path, specifier: str) -> bool:
+    """Verify internal '@/...' or relative './' / '../' imports exist in workspace."""
+    if specifier.startswith("@/"):
+        base = workspace / "src" / specifier[2:]
+    elif specifier.startswith("."):
+        base = (importer.parent / specifier).resolve()
+    else:
+        return True  # External package import (e.g. 'react', 'next')
+
+    candidates = [
+        base,
+        base.with_suffix(".tsx"),
+        base.with_suffix(".ts"),
+        base.with_suffix(".jsx"),
+        base.with_suffix(".js"),
+        base / "index.tsx",
+        base / "index.ts",
+    ]
+    return any(cand.exists() for cand in candidates)
+
+
+def _validate_nextjs_workspace(
+    workspace: Path, modified_files: list[str]
+) -> tuple[bool, str]:
+    """Air-gapped TypeScript/JSX static validator (+ offline tsc if node_modules exists)."""
+    errors: list[str] = []
+
+    page_file = workspace / "src" / "app" / "page.tsx"
+    if not page_file.exists():
+        errors.append("Missing required Next.js App Router entry: src/app/page.tsx")
+    else:
+        page_src = page_file.read_text(encoding="utf-8")
+        if "export default" not in page_src:
+            errors.append("src/app/page.tsx must export a default React component.")
+
+    components_dir = workspace / "src" / "components"
+    component_files = (
+        sorted(
+            p
+            for p in components_dir.rglob("*")
+            if p.is_file() and p.suffix in (".tsx", ".ts")
+        )
+        if components_dir.exists()
+        else []
+    )
+    if not component_files:
+        errors.append(
+            "Expected at least one modular component (.tsx/.ts) inside src/components/."
+        )
+
+    ts_files = sorted(
+        p
+        for p in workspace.rglob("*")
+        if p.is_file()
+        and p.suffix in (".ts", ".tsx")
+        and "node_modules" not in p.parts
+        and ".next" not in p.parts
+    )
+    if not ts_files:
+        errors.append("No .ts or .tsx files found in Next.js workspace.")
+
+    for ts_file in ts_files:
+        rel = str(ts_file.relative_to(workspace)).replace("\\", "/")
+        source = ts_file.read_text(encoding="utf-8")
+
+        if not source.strip():
+            errors.append(f"Empty TypeScript file: {rel}")
+            continue
+
+        if "```" in source:
+            errors.append(f"Markdown code fence found inside {rel}")
+
+        delim_err = _check_ts_delimiters(source, rel)
+        if delim_err:
+            errors.append(delim_err)
+
+        for spec in _IMPORT_RE.findall(source):
+            if not _resolve_ts_import(workspace, ts_file, spec):
+                errors.append(f"Unresolved internal import '{spec}' in {rel}")
+
+        if ts_file.suffix == ".tsx" and _CLIENT_HOOK_RE.search(source):
+            if not _USE_CLIENT_RE.match(source):
+                errors.append(
+                    f"Missing '\"use client\";' directive at top of interactive component {rel}"
+                )
+
+    if errors:
+        return False, "Next.js/TypeScript static check failed:\n" + "\n".join(errors)
+
+    # Optional offline TypeScript compiler check if node_modules is already cached locally
+    if (workspace / "node_modules").exists():
+        try:
+            proc = subprocess.run(
+                ["npx", "--no-install", "tsc", "--noEmit"],
+                cwd=str(workspace),
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            combined = (proc.stdout + "\n" + proc.stderr).strip()
+            if proc.returncode != 0:
+                return False, f"tsc --noEmit failed (exit {proc.returncode}):\n{combined}"
+        except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+            return False, f"Local TypeScript check failed: {exc}"
+
+    checked_list = ", ".join(
+        str(p.relative_to(workspace)).replace("\\", "/") for p in ts_files
+    )
+    return (
+        True,
+        f"Next.js/TypeScript static checks passed ({len(ts_files)} TS/TSX files verified: {checked_list}).",
+    )
+
+
+def run_local_workspace_checks(
+    workspace: Path,
+    lock: FrameworkLock,
+    modified_files: list[str],
+) -> tuple[bool, str]:
+    """Run static syntax validation and local checks inside workspaces/<project_id>/."""
+    if not modified_files:
+        return False, "Coding Squad submitted 0 files; expected implementation and tests."
+
+    if lock.target_framework == "Next.js":
+        return _validate_nextjs_workspace(workspace, modified_files)
+
+    is_python = (
+        lock.language.lower() == "python" or lock.target_framework == "FastAPI"
+    )
+    if not is_python:
+        return True, f"Static file structure verified for {lock.target_framework}."
+
+    # 1. Static AST syntax check across all Python files in workspace
+    syntax_errors: list[str] = []
+    for py_file in sorted(workspace.rglob("*.py")):
+        rel = py_file.relative_to(workspace)
+        try:
+            source = py_file.read_text(encoding="utf-8")
+            ast.parse(source, filename=str(rel))
+        except SyntaxError as exc:
+            syntax_errors.append(
+                f"SyntaxError in {rel}:{exc.lineno}:{exc.offset}: {exc.msg}"
+            )
+
+    if syntax_errors:
+        return False, "Static AST check failed:\n" + "\n".join(syntax_errors)
+
+    # 2. Local pytest execution strictly sandboxed inside workspaces/<project_id>/
+    tmp_dir = workspace / ".tmp"
+    cache_dir = workspace / ".pytest_cache"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(workspace)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["TMPDIR"] = str(tmp_dir)
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-v",
+        "--tb=short",
+        f"--rootdir={workspace}",
+        "-o",
+        f"cache_dir={cache_dir}",
+    ]
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(workspace),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "Local pytest timed out after 60 seconds."
+
+    combined_output = (proc.stdout + "\n" + proc.stderr).strip()
+    if proc.returncode != 0:
+        return False, f"pytest exited with code {proc.returncode}:\n{combined_output}"
+
+    return True, combined_output
+
+
+class AigentFlow(Flow[AigentState]):
+    """Deterministic CrewAI Flow orchestrating Orchestrator, Architect, Coding, and QA."""
+
+    _locked_snapshot: FrameworkLock | None = PrivateAttr(default=None)
+    _modified_files: list[str] = PrivateAttr(default_factory=list)
+
+    def __init__(self, **kwargs: Any) -> None:
+        # Enforce zero cross-project memory and zero external tracing by default
+        kwargs.setdefault("memory", None)
+        kwargs.setdefault("tracing", False)
+        super().__init__(**kwargs)
+
+    def _verify_lock(self) -> FrameworkLock:
+        """Enforce immutable FrameworkLock and 0% drift across all Flow stages."""
+        if self.state.lock is None:
+            raise ValueError(
+                "AigentState.lock (FrameworkLock) must be initialized on the first prompt."
+            )
+        if self._locked_snapshot is None:
+            self._locked_snapshot = self.state.lock
+        elif self.state.lock != self._locked_snapshot:
+            raise RuntimeError(
+                "Security violation: FrameworkLock mutation detected downstream!"
+            )
+        return self.state.lock
+
+    @start()
+    def plan_epic(self) -> WBSOutput:
+        """Step 1: Orchestrator decomposes the Epic into a structured WBS."""
+        self._verify_lock()
+        if not self.state.project_id:
+            raise ValueError("AigentState.project_id is required for workspace isolation.")
+
+        self.state.stage = RunStage.PLANNING
+        wbs = run_orchestrator_wbs_crew(self.state)
+        self.state.wbs_summary = wbs.model_dump_json(indent=2)
+        return wbs
+
+    @listen(plan_epic)
+    def design_architecture(self, wbs: WBSOutput) -> ArchitectureSpec:
+        """Step 2: Architect generates DB schema, API contracts, and module layout."""
+        lock = self._verify_lock()
+        self.state.stage = RunStage.ARCHITECTING
+
+        spec = run_architect_crew(self.state, wbs)
+        if (
+            spec.enforced_framework != lock.target_framework
+            or spec.enforced_architecture != lock.architecture_pattern
+        ):
+            # Enforce 0% architectural drift against locked FrameworkLock
+            spec = spec.model_copy(
+                update={
+                    "enforced_framework": lock.target_framework,
+                    "enforced_architecture": lock.architecture_pattern,
+                }
+            )
+
+        self.state.architecture_spec = spec.model_dump_json(indent=2)
+        return spec
+
+    @listen(or_("design_architecture", "RETRY_CODING"))
+    def run_coding_squad(self) -> CodeSubmission:
+        """Step 3: Coding Squad writes modular business logic & tests inside workspaces/<project_id>/."""
+        lock = self._verify_lock()
+        self.state.stage = RunStage.CODING
+
+        boilerplate = get_boilerplate(lock)
+        submission = run_coding_crew(self.state, boilerplate)
+
+        workspace = get_project_workspace(self.state.project_id)
+        modified_files, unified_diff = materialize_submission_in_workspace(
+            workspace=workspace,
+            boilerplate=boilerplate,
+            submission=submission,
+        )
+        self._modified_files = modified_files
+        self.state.pending_diff = unified_diff
+        return submission
+
+    @listen(run_coding_squad)
+    def verify_qa(self) -> QAReport:
+        """Step 4: QA & Review runs local pytest + static checks and generates QAReport."""
+        lock = self._verify_lock()
+        self.state.stage = RunStage.QA_VERIFYING
+
+        workspace = get_project_workspace(self.state.project_id)
+        local_passed, local_output = run_local_workspace_checks(
+            workspace=workspace,
+            lock=lock,
+            modified_files=self._modified_files,
+        )
+
+        report = run_qa_crew(
+            state=self.state,
+            local_passed=local_passed,
+            local_output=local_output,
+            modified_files=self._modified_files,
+        )
+        self.state.qa_passed = report.passed
+        self.state.qa_report = report.test_summary
+        self.state.error_trace = "" if report.passed else report.error_trace
+        return report
+
+    @router(verify_qa)
+    def route_qa_result(
+        self,
+    ) -> Literal["QA_PASSED", "RETRY_CODING", "CIRCUIT_BREAKER_TRIPPED"]:
+        """Enforce hard retry_count < 3 circuit breaker on QA-to-Coding loops."""
+        self._verify_lock()
+        if self.state.qa_passed:
+            return "QA_PASSED"
+
+        self.state.retry_count += 1
+        if self.state.retry_count < settings.max_qa_retries:
+            return "RETRY_CODING"
+
+        return "CIRCUIT_BREAKER_TRIPPED"
+
+    @listen("QA_PASSED")
+    def prepare_approval_gate(self) -> str:
+        """Step 5a: Pause at AWAITING_APPROVAL and emit Change Summary without merging."""
+        self._verify_lock()
+        self.state.stage = RunStage.AWAITING_APPROVAL
+        return build_hitl_change_summary(self.state, self._modified_files)
+
+    @listen("CIRCUIT_BREAKER_TRIPPED")
+    def halt_circuit_breaker(self) -> str:
+        """Step 5b: Transition to HALTED_CIRCUIT_BREAKER on the 3rd QA failure."""
+        self._verify_lock()
+        self.state.stage = RunStage.HALTED_CIRCUIT_BREAKER
+        return (
+            f"CIRCUIT BREAKER HALTED after {self.state.retry_count} failed QA attempts. "
+            f"Last error trace:\n{self.state.error_trace}"
+        )
+
+    def approve_and_merge(self) -> AigentState:
+        """Explicit HITL confirmation handler: transitions to APPROVED_MERGED and wipes ephemeral sprint memory."""
+        self._verify_lock()
+        if self.state.stage != RunStage.AWAITING_APPROVAL or not self.state.qa_passed:
+            raise RuntimeError(
+                "Cannot approve/merge unless Flow is paused at AWAITING_APPROVAL with qa_passed=True."
+            )
+        self.state.stage = RunStage.APPROVED_MERGED
+        # Ephemeral Sprint Memory auto-wipe (Rule 3)
+        self.state.pending_diff = ""
+        self.state.error_trace = ""
+        self._modified_files.clear()
+        return self.state

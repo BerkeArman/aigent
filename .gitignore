@@ -1,0 +1,21 @@
+# Python virtual environment & caches
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.tmp/
+
+# Environment secrets
+.env
+.env.local
+
+# Sandboxed generated project workspaces (keep directory structure only)
+workspaces/*
+!workspaces/.gitkeep
+
+# Node / Next.js artifacts
+node_modules/
+.next/
+
+# OS & editor junk
+.DS_Store

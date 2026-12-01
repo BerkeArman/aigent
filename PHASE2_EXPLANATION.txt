@@ -1,0 +1,249 @@
+================================================================================
+AIGENT — PHASE 2 IMPLEMENTATION GUIDE & FILE-BY-FILE CODE EXPLANATION
+================================================================================
+
+OVERVIEW OF WHAT WAS BUILT IN PHASE 2
+-------------------------------------
+Phase 2 turns AIGENT from a single-agent Phase 1 smoke test into a complete,
+deterministic, 4-agent CrewAI Flow running 100% locally on Ollama
+(http://localhost:11434) with zero cloud APIs, zero external telemetry,
+strict workspace sandboxing, an immutable FrameworkLock, a hard `retry < 3`
+QA-to-Coding circuit breaker, and a Human-in-the-Loop (HITL) approval pause gate.
+
+Execution pipeline:
+  [User Epic + Immutable FrameworkLock]
+        |
+        v
+  1. Orchestrator Agent (ollama/qwen2.5:7b)     -> Decomposes Epic into WBSOutput
+        |
+        v
+  2. Architect Agent (ollama/qwen2.5:7b)        -> Produces ArchitectureSpec (0% drift)
+        |
+        v
+  3. Coding Squad Agent (ollama/qwen2.5-coder:7b) -> Writes code & pytest tests on top
+        |                                            of boilerplate in workspaces/<project_id>/
+        v
+  4. QA & Review Agent (ollama/qwen2.5-coder:7b)  -> Runs AST check + isolated local pytest
+        |                                            and produces QAReport
+        v
+  5. @router Circuit Breaker (`route_qa_result`):
+        - If `qa_passed == True`   -> Transitions to `AWAITING_APPROVAL` and pauses
+                                      with a unified diff & Change Summary (no silent merge).
+        - If `qa_passed == False`:
+            Increments `retry_count += 1`.
+            * While `retry_count < 3`: loops back to Coding Squad (`RETRY_CODING`)
+              feeding `error_trace` so the coder self-heals the bug.
+            * On 3rd failure (`retry_count == 3`): trips circuit breaker and halts cleanly
+              at `HALTED_CIRCUIT_BREAKER`.
+
+Hardware optimization note (Apple M2, 16GB Unified Memory, OLLAMA_MAX_LOADED_MODELS=1):
+  Steps 1 & 2 both use `qwen2.5:7b` back-to-back (loaded once).
+  Steps 3 & 4 (and any QA->Coding retries) all use `qwen2.5-coder:7b` back-to-back,
+  so zero model thrashing occurs during Coding <-> QA self-healing loops!
+
+
+================================================================================
+FILE-BY-FILE BREAKDOWN
+================================================================================
+
+1. backend/app/schemas/artifacts.py
+-----------------------------------
+Purpose:
+  Defines strict Pydantic v2 models (`output_pydantic`) for every inter-agent
+  handoff so agents exchange validated JSON structures instead of noisy prose.
+
+Classes:
+  - `WorkOrder`:
+      Represents one task in the Work Breakdown Structure (`task_id`, `title`,
+      `description`, `assigned_role`).
+  - `WBSOutput`:
+      Output of the Orchestrator Agent (`epic_summary` + `work_orders: list[WorkOrder]`).
+  - `ArchitectureSpec`:
+      Output of the Architect Agent (`enforced_framework`, `enforced_architecture`,
+      `db_schema`, `api_contracts`, `module_layout: list[str]`).
+  - `FileArtifact`:
+      Represents a single source or test file (`file_path` relative to workspace,
+      and full `content`).
+  - `CodeSubmission`:
+      Output of the Coding Squad Agent (`summary` + `files: list[FileArtifact]`).
+  - `QAReport`:
+      Output of the QA & Review Agent (`passed: bool`, `test_summary`, `error_trace`).
+
+
+2. backend/app/schemas/__init__.py
+----------------------------------
+Purpose:
+  Re-exports state models (`AigentState`, `FrameworkLock`, `RunStage`) alongside
+  all Phase 2 artifact models (`WorkOrder`, `WBSOutput`, `ArchitectureSpec`,
+  `FileArtifact`, `CodeSubmission`, `QAReport`) from a single clean package import.
+
+
+3. backend/app/boilerplates/__init__.py
+---------------------------------------
+Purpose:
+  Provides pre-loaded starter project templates (`get_boilerplate`) so the Coding
+  Squad builds modular business logic on top of a known, working structure rather
+  than inventing project layouts from scratch.
+
+Functions:
+  - `_fastapi_boilerplate(architecture_pattern)`:
+      Generates `src/__init__.py`, `src/domain/__init__.py`, `src/services/__init__.py`,
+      `src/main.py` (working FastAPI app with `GET /health`), `tests/__init__.py`, and
+      `tests/test_health.py` (TestClient health check).
+  - `_nextjs_boilerplate`, `_springboot_boilerplate`, `_express_boilerplate`:
+      Starter file maps for the other three `FrameworkLock` frameworks (`Next.js`,
+      `Spring Boot`, `Express`), tagged with the locked `architecture_pattern`.
+  - `get_boilerplate(framework_or_lock, architecture_pattern="Clean Architecture")`:
+      Accepts either a `FrameworkLock` instance or a framework name string, validates
+      it against the 4 supported frameworks, and returns a fresh dictionary mapping
+      `relative_path -> file_content`.
+  - `format_boilerplate_context(boilerplate)`:
+      Formats the boilerplate dictionary into clear `--- FILE: <path> ---` sections
+      for injection into the Coding Squad's prompt.
+
+
+4. backend/app/flow/crews.py
+----------------------------
+Purpose:
+  Configures the local Ollama LLMs, defines the 4 logical CrewAI Agents, and
+  exposes deterministic runner functions for each agent's Crew.
+
+Air-Gapped Safeguards at Module Top:
+  Sets `CREWAI_TRACING_ENABLED="false"`, `CREWAI_DISABLE_TELEMETRY="true"`, and
+  `OTEL_SDK_DISABLED="true"` before importing `crewai` so CrewAI never attempts
+  cloud tracing or telemetry calls. Every `Crew` also sets `memory=False` and
+  `tracing=False`.
+
+Functions:
+  - `get_reasoning_llm()`:
+      Returns `LLM(model="ollama/qwen2.5:7b", base_url="http://localhost:11434", temperature=0.0)`.
+  - `get_coding_llm()`:
+      Returns `LLM(model="ollama/qwen2.5-coder:7b", base_url="http://localhost:11434", temperature=0.0)`.
+  - `create_orchestrator_agent()` & `create_architect_agent()`:
+      Use `get_reasoning_llm()` (`qwen2.5:7b`) with `allow_delegation=False`.
+  - `create_coding_agent()` & `create_qa_agent()`:
+      Use `get_coding_llm()` (`qwen2.5-coder:7b`) with `allow_delegation=False`.
+  - `run_orchestrator_wbs_crew(state) -> WBSOutput`:
+      Decomposes `state.epic_prompt` into 2-4 concrete `WorkOrder`s while honoring
+      `state.lock`.
+  - `run_architect_crew(state, wbs) -> ArchitectureSpec`:
+      Produces the schema, REST contracts, and `src/` + `tests/` module layout with
+      0% drift from `state.lock`.
+  - `run_coding_crew(state, boilerplate) -> CodeSubmission`:
+      Passes the locked stack, WBS, ArchitectureSpec, starter boilerplate, and
+      (when `retry_count > 0`) the `PREVIOUS QA FAILURE` `error_trace` to
+      `qwen2.5-coder:7b`. Instructs the coder to preserve `/health`, separate domain
+      & services cleanly, write `pytest` tests using `TestClient`, and stick strictly
+      to air-gapped installed libraries (stdlib, `pydantic`, `fastapi`, `pytest`).
+  - `run_qa_crew(state, local_passed, local_output, modified_files) -> QAReport`:
+      Has the QA Agent review the actual local `pytest`/AST output and return a
+      structured `QAReport`. Includes a hard Python safety gate: if `local_passed`
+      is `False`, `QAReport.passed` is forced to `False` and `error_trace` always
+      includes the raw `pytest`/syntax traceback so an LLM hallucination can never
+      approve failing tests.
+  - `build_hitl_change_summary(state, modified_files) -> str`:
+      Builds the human-readable Change Summary (locked stack, retries used, modified
+      files, QA summary, unified diff) when pausing at `AWAITING_APPROVAL`.
+
+
+5. backend/app/flow/aigent_flow.py
+----------------------------------
+Purpose:
+  Wraps all 4 crews, sandbox file materialization, unified diff generation, local
+  `pytest` execution, circuit-breaker routing, and HITL pause/approval inside
+  `AigentFlow(Flow[AigentState])`.
+
+Sandbox & Verification Helpers:
+  - `_strip_markdown_fences(content)`:
+      Strips accidental outer ```python ... ``` wrappers if a 7B model includes
+      markdown fences inside JSON string fields.
+  - `get_workspaces_root()` & `get_project_workspace(project_id)`:
+      Derives workspace paths dynamically from `settings.workspaces_root` (no
+      hardcoded absolute paths) and blocks empty IDs or `..` / `/` traversal so all
+      files stay strictly inside `workspaces/<project_id>/`.
+  - `_safe_workspace_target(workspace, relative_file_path)`:
+      Verifies every `FileArtifact.file_path` resolves strictly inside `workspace`
+      (`target.is_relative_to(workspace)`).
+  - `materialize_submission_in_workspace(workspace, boilerplate, submission)`:
+      Wipes stale files from any failed prior attempt, writes clean starter
+      boilerplate, overlays `submission.files`, and computes standard unified diffs
+      (`difflib.unified_diff`) stored in `state.pending_diff`.
+  - `run_local_workspace_checks(workspace, lock, modified_files)`:
+      1. Runs `ast.parse` across every `.py` file in the workspace for fast static
+         syntax checking.
+      2. Runs `python -m pytest -v --tb=short` inside `workspaces/<project_id>/` with
+         isolated `PYTHONPATH`, `.pytest_cache`, and `.tmp` directories confined
+         inside that project workspace.
+
+`AigentFlow(Flow[AigentState])` Methods:
+  - `__init__`:
+      Forces `memory=None` (no cross-project vector store) and `tracing=False`.
+  - `_verify_lock()`:
+      Captures the initial frozen `FrameworkLock` snapshot and raises a
+      `RuntimeError` if anything downstream ever swaps or mutates it.
+  - `@start() plan_epic()`:
+      Sets `stage = PLANNING`, runs Orchestrator crew, saves `wbs_summary`.
+  - `@listen(plan_epic) design_architecture(wbs)`:
+      Sets `stage = ARCHITECTING`, runs Architect crew, enforces 0% drift on
+      `enforced_framework` and `enforced_architecture`, saves `architecture_spec`.
+  - `@listen(or_("design_architecture", "RETRY_CODING")) run_coding_squad()`:
+      Sets `stage = CODING`, loads boilerplate, runs Coding Squad crew, materializes
+      files in `workspaces/<project_id>/`, and records `pending_diff`.
+  - `@listen(run_coding_squad) verify_qa()`:
+      Sets `stage = QA_VERIFYING`, runs `run_local_workspace_checks` + `run_qa_crew`,
+      updates `qa_passed`, `qa_report`, and `error_trace`.
+  - `@router(verify_qa) route_qa_result()`:
+      Enforces the hard circuit breaker:
+        * If `qa_passed`: emits `"QA_PASSED"`.
+        * Else: increments `retry_count += 1`.
+          - If `retry_count < settings.max_qa_retries` (`< 3`): emits `"RETRY_CODING"`.
+          - Else (`retry_count == 3`, the 3rd failure): emits `"CIRCUIT_BREAKER_TRIPPED"`.
+  - `@listen("QA_PASSED") prepare_approval_gate()`:
+      Sets `stage = AWAITING_APPROVAL` and returns the HITL Change Summary without
+      merging.
+  - `@listen("CIRCUIT_BREAKER_TRIPPED") halt_circuit_breaker()`:
+      Sets `stage = HALTED_CIRCUIT_BREAKER` and stops cleanly.
+  - `approve_and_merge()`:
+      Explicit HITL approval handler (only callable when paused at
+      `AWAITING_APPROVAL` with `qa_passed=True`): transitions state to
+      `APPROVED_MERGED` and wipes ephemeral sprint memory (`pending_diff`,
+      `error_trace`, `_modified_files`).
+
+
+6. backend/app/flow/__init__.py
+-------------------------------
+Purpose:
+  Exports `AigentFlow`, `get_project_workspace`, and the crew/agent helpers so
+  API routes (Phase 3) and tests can import directly from `app.flow`.
+
+
+7. backend/tests/test_phase2_flow.py
+------------------------------------
+Purpose:
+  Automated verification suite covering unit governance, deterministic circuit
+  breaking, and live end-to-end local Ollama execution:
+  - `test_boilerplates_and_sandbox_isolation`:
+      Verifies `FrameworkLock` immutability (`ValidationError` on mutation),
+      boilerplate generation for all 4 frameworks, and path-traversal rejection
+      (`../escape`).
+  - `test_circuit_breaker_halts_at_max_retries`:
+      Simulates persistent failing code (`assert 1 == 2`) in an isolated temp
+      workspace and proves `AigentFlow` executes Coding + QA 3 times, sets
+      `retry_count == 3`, and halts at `RunStage.HALTED_CIRCUIT_BREAKER`.
+  - `test_phase2_end_to_end_local_ollama_flow`:
+      Runs the complete live 4-agent `AigentFlow` against local Ollama
+      (`qwen2.5:7b` + `qwen2.5-coder:7b`) for a FastAPI Clean Architecture Task
+      Tracker Epic inside `workspaces/proj-phase2-tasks/`, verifying self-healing
+      retries, passing `pytest` tests, non-empty `pending_diff`, and clean pause at
+      `RunStage.AWAITING_APPROVAL`.
+
+
+================================================================================
+READY-TO-PASTE SUMMARY FOR ORCHESTRATOR GEMINI
+================================================================================
+Phase 2 is implemented and verified inside `backend/`:
+- Created `app/schemas/artifacts.py` (and re-exported in `app/schemas/__init__.py`) defining `WorkOrder`, `WBSOutput`, `ArchitectureSpec`, `FileArtifact`, `CodeSubmission`, and `QAReport`.
+- Created `app/boilerplates/__init__.py` implementing `get_boilerplate()` and `format_boilerplate_context()` for `FastAPI`, `Next.js`, `Spring Boot`, and `Express`.
+- Created `app/flow/crews.py` and `app/flow/__init__.py` routing 100% through local Ollama (`http://localhost:11434`) with `ollama/qwen2.5:7b` for Orchestrator/Architect and `ollama/qwen2.5-coder:7b` for Coding Squad/QA, `output_pydantic` structured outputs, `memory=False`, and CrewAI telemetry/tracing disabled.
+- Created `app/flow/aigent_flow.py` implementing `AigentFlow(Flow[AigentState])` with `@start`, `@listen`, `or_`, and `@router`, enforcing immutable `FrameworkLock` checks, strict `workspaces/<project_id>/` sandboxing (AST + isolated `pytest` + unified diff capture), the hard `retry_count < 3` circuit breaker (`HALTED_CIRCUIT_BREAKER` on 3rd failure), HITL pause at `AWAITING_APPROVAL`, and an explicit `approve_and_merge()` handler that wipes ephemeral sprint memory.
+- Created and ran `tests/test_phase2_flow.py` (`PYTHONPATH=. pytest tests/test_phase2_flow.py -v -s`): all 3 tests passed (`test_boilerplates_and_sandbox_isolation`, `test_circuit_breaker_halts_at_max_retries`, and `test_phase2_end_to_end_local_ollama_flow`), reporting `FINAL STAGE: AWAITING_APPROVAL` and `RETRIES USED: 2`.

@@ -1,0 +1,436 @@
+Command exited with code 0.
+
+Command output:
+============================= test session starts ==============================
+platform darwin -- Python 3.13.1, pytest-9.2.0, pluggy-1.7.0 -- /Users/berke/aigent/backend/.venv/bin/python3.13
+cachedir: .pytest_cache
+rootdir: /Users/berke/aigent/backend
+plugins: platformdirs-4.14.8, anyio-4.16.0
+collecting ... 
+collecting 3 items                                                             
+collected 3 items                                                              
+
+tests/test_phase2_flow.py::test_boilerplates_and_sandbox_isolation PASSED
+tests/test_phase2_flow.py::test_circuit_breaker_halts_at_max_retries ╭───────────────────────────── 🌊 Flow Execution ──────────────────────────────╮
+│                                                                              │
+│  Starting Flow Execution                                                     │
+│  Name: AigentFlow                                                            │
+│  ID: 48f967c0-1709-4a24-b0bb-a3017478dc3e                                    │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────────── 🌊 Flow Started ───────────────────────────────╮
+│                                                                              │
+│  Flow Started                                                                │
+│  Name: AigentFlow                                                            │
+│  ID: 48f967c0-1709-4a24-b0bb-a3017478dc3e                                    │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: plan_epic                                                           │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: plan_epic                                                           │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: design_architecture                                                 │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: design_architecture                                                 │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: run_coding_squad                                                    │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: run_coding_squad                                                    │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: verify_qa                                                           │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: verify_qa                                                           │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: route_qa_result                                                     │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: route_qa_result                                                     │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: run_coding_squad                                                    │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: run_coding_squad                                                    │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: verify_qa                                                           │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: verify_qa                                                           │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: route_qa_result                                                     │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: route_qa_result                                                     │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: run_coding_squad                                                    │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: run_coding_squad                                                    │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: verify_qa                                                           │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: verify_qa                                                           │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: route_qa_result                                                     │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: route_qa_result                                                     │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: halt_circuit_breaker                                                │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: halt_circuit_breaker                                                │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭───────────────────────────── ✅ Flow Completion ─────────────────────────────╮
+│                                                                              │
+│  Flow Execution Completed                                                    │
+│  Name: AigentFlow                                                            │
+│  ID: 48f967c0-1709-4a24-b0bb-a3017478dc3e                                    │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+PASSED
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow 
+╭───────────────────────────── 🌊 Flow Execution ──────────────────────────────╮
+│                                                                              │
+│  Starting Flow Execution                                                     │
+│  Name: AigentFlow                                                            │
+│  ID: 65a101b4-4555-42a9-9ffc-df3a15656d10                                    │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────────── 🌊 Flow Started ───────────────────────────────╮
+│                                                                              │
+│  Flow Started                                                                │
+│  Name: AigentFlow                                                            │
+│  ID: 65a101b4-4555-42a9-9ffc-df3a15656d10                                    │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: plan_epic                                                           │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: plan_epic                                                           │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: design_architecture                                                 │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: design_architecture                                                 │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: run_coding_squad                                                    │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: run_coding_squad                                                    │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: verify_qa                                                           │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: verify_qa                                                           │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: route_qa_result                                                     │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: route_qa_result                                                     │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─────────────────────────── 🔄 Flow Method Running ───────────────────────────╮
+│                                                                              │
+│  Method: prepare_approval_gate                                               │
+│  Status: Running                                                             │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭────────────────────────── ✅ Flow Method Completed ──────────────────────────╮
+│                                                                              │
+│  Method: prepare_approval_gate                                               │
+│  Status: Completed                                                           │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭───────────────────────────── ✅ Flow Completion ─────────────────────────────╮
+│                                                                              │
+│  Flow Execution Completed                                                    │
+│  Name: AigentFlow                                                            │
+│  ID: 65a101b4-4555-42a9-9ffc-df3a15656d10                                    │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+
+FINAL STAGE: AWAITING_APPROVAL
+RETRIES USED: 0
+PASSED
+
+=============================== warnings summary ===============================
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+  /Users/berke/aigent/backend/.venv/lib/python3.13/site-packages/crewai/agent/core.py:461: DeprecationWarning: function_calling_llm is deprecated and will be removed in a future release.
+    if self.function_calling_llm and not isinstance(
+
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+  /Users/berke/aigent/backend/.venv/lib/python3.13/site-packages/crewai/agent/core.py:469: DeprecationWarning: deprecated
+    if self.allow_code_execution:
+
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+  /Users/berke/aigent/backend/.venv/lib/python3.13/site-packages/crewai/agent/core.py:480: DeprecationWarning: deprecated
+    if self.reasoning and self.planning_config is None:
+
+tests/test_phase2_flow.py: 12 warnings
+  /Users/berke/aigent/backend/.venv/lib/python3.13/site-packages/crewai/crew.py:665: DeprecationWarning: function_calling_llm is deprecated and will be removed in a future release.
+    if self.function_calling_llm and not isinstance(self.function_calling_llm, LLM):
+
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+  /Users/berke/aigent/backend/.venv/lib/python3.13/site-packages/crewai/crews/utils.py:372: DeprecationWarning: function_calling_llm is deprecated and will be removed in a future release.
+    crew.function_calling_llm,
+
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+  /Users/berke/aigent/backend/.venv/lib/python3.13/site-packages/crewai/crews/utils.py:87: DeprecationWarning: function_calling_llm is deprecated and will be removed in a future release.
+    if not agent.function_calling_llm:  # type: ignore[attr-defined]
+
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+  /Users/berke/aigent/backend/.venv/lib/python3.13/site-packages/crewai/agent/core.py:1403: DeprecationWarning: function_calling_llm is deprecated and will be removed in a future release.
+    function_calling_llm=self.function_calling_llm,
+
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+  /Users/berke/aigent/backend/.venv/lib/python3.13/site-packages/crewai/crew.py:1694: DeprecationWarning: deprecated
+    if hasattr(agent, "allow_code_execution") and getattr(
+
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+  /Users/berke/aigent/backend/.venv/lib/python3.13/site-packages/crewai/crew.py:1701: DeprecationWarning: deprecated
+    and hasattr(agent, "multimodal")
+
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+tests/test_phase2_flow.py::test_phase2_end_to_end_local_ollama_flow
+  /Users/berke/aigent/backend/.venv/lib/python3.13/site-packages/crewai/crew.py:1702: DeprecationWarning: deprecated
+    and getattr(agent, "multimodal", False)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================== 3 passed, 52 warnings in 123.30s (0:02:03) ==================
