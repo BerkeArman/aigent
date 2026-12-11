@@ -11,6 +11,7 @@ class RunStage(str, Enum):
     QA_VERIFYING = "QA_VERIFYING"
     AWAITING_APPROVAL = "AWAITING_APPROVAL"
     APPROVED_MERGED = "APPROVED_MERGED"
+    REJECTED = "REJECTED"
     HALTED_CIRCUIT_BREAKER = "HALTED_CIRCUIT_BREAKER"
 
 
@@ -44,4 +45,8 @@ class AigentState(BaseModel):
     pending_diff: str = ""
     qa_passed: bool = False
     qa_report: str = ""
+
+    # Project-scoped Git sandbox tracking (populated in Phase 3)
+    git_branch: str = ""
+    merge_commit: str = ""
 

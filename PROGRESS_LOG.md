@@ -1,7 +1,7 @@
 # AIGENT — Development Progress Log & Session Memory
 
-**Date:** 2026-11-26  
-**Milestone:** Phase 2 Complete + Next.js App Router Generation & Verification Added
+**Date:** 2026-12-11  
+**Milestone:** Phase 4 Complete (FastAPI Control-Plane API, Async Run Manager & HITL Decision Endpoints)
 
 ---
 
@@ -48,10 +48,26 @@ Read [`aigent_project_rules.md`](file:///Users/berke/aigent/aigent_project_rules
     - `Next.js` (`_validate_nextjs_workspace`): Air-gapped `.ts`/`.tsx` checks (ensures `src/app/page.tsx` default export, modular `src/components/*.tsx`, balanced `{}`/`()`/`[]` delimiters ignoring JSX apostrophes, `@/` & relative import resolution, `"use client";` directive on hook/event components), plus offline `npx --no-install tsc --noEmit` when `node_modules` is present.
   - **Governance & Lifecycle:** `_verify_lock()`, `route_qa_result()` enforcing `retry_count < settings.max_qa_retries` (`< 3`), `prepare_approval_gate()`, `halt_circuit_breaker()`, and `approve_and_merge()`.
 
+### Phase 3: RBAC Security, Project-Scoped Git Sandboxing & Polish (2026-12-11)
+- [`backend/app/config.py`](file:///Users/berke/aigent/backend/app/config.py) — Migrated `Settings` to Pydantic v2 `SettingsConfigDict(env_file=".env", extra="ignore")`, eliminating the Pydantic deprecation warning.
+- [`backend/app/schemas/state.py`](file:///Users/berke/aigent/backend/app/schemas/state.py) — Added `RunStage.REJECTED` and `git_branch` / `merge_commit` fields on `AigentState`.
+- [`backend/app/security/rbac.py`](file:///Users/berke/aigent/backend/app/security/rbac.py) & [`backend/app/security/__init__.py`](file:///Users/berke/aigent/backend/app/security/__init__.py) — Implemented project-scoped RBAC (`Role.ADMIN`, `Role.ENGINEER`, `Role.VIEWER`, `AccessDeniedError`, `ProjectRBAC`, singleton `rbac_manager`, and `register_project_owner`) with pre-seeded `ADMIN` access for `berke` on demo/test projects.
+- [`backend/app/tools/git_ops.py`](file:///Users/berke/aigent/backend/app/tools/git_ops.py) & [`backend/app/tools/__init__.py`](file:///Users/berke/aigent/backend/app/tools/__init__.py) — Implemented `WorkspaceGitManager` strictly confined inside `workspaces/<project_id>/` (`ensure_repo`, `checkout_run_branch`, `stage_and_get_diff`, `commit_and_merge_to_main`, `discard_run_branch`).
+- [`backend/app/flow/aigent_flow.py`](file:///Users/berke/aigent/backend/app/flow/aigent_flow.py) — Enforced `"execute"` RBAC at `plan_epic()` before any LLM/disk access; isolated coding output onto `aigent/<run_id>` with real `git diff --cached main` in `pending_diff`; added `"approve"` RBAC + `--no-ff` merge to `main` in `approve_and_merge()`; added `reject_and_rollback()` transitioning to `RunStage.REJECTED` and discarding `aigent/<run_id>`; added missing `public/` image asset detection in `_validate_nextjs_workspace()`.
+- [`backend/tests/test_phase3_security_git.py`](file:///Users/berke/aigent/backend/tests/test_phase3_security_git.py) — Fast deterministic suite covering unauthorized user blocking, role permissions, Git approve/merge lifecycle, Git reject/rollback lifecycle, and Next.js missing `public/` image QA rejection.
+
+### Phase 4: FastAPI Control-Plane API (2026-12-11)
+- [`backend/app/schemas/api.py`](file:///Users/berke/aigent/backend/app/schemas/api.py) & [`backend/app/schemas/__init__.py`](file:///Users/berke/aigent/backend/app/schemas/__init__.py) — Added HTTP contract schemas: `ProjectCreateRequest`, `ProjectResponse`, `RunCreateRequest`, `RunStatusResponse`, and `DecisionRequest`.
+- [`backend/app/services/run_manager.py`](file:///Users/berke/aigent/backend/app/services/run_manager.py) & [`backend/app/services/__init__.py`](file:///Users/berke/aigent/backend/app/services/__init__.py) — Implemented `AigentControlPlane` (singleton `control_plane`) for project registration (`.aigent_project.json` + Git init + RBAC owner), RBAC-filtered project listing, non-blocking daemon-thread `AigentFlow` runs (`start_run`), live polling (`get_run`), and HITL `decide_run` (`approve` / `reject`).
+- [`backend/app/main.py`](file:///Users/berke/aigent/backend/app/main.py) — FastAPI Control Plane (`v0.4.0`) with CORS (`localhost:5173`, `localhost:3000`), `X-User-Id` RBAC dependency, structured exception handlers (`403`/`404`/`400`/`409`), and endpoints: `GET /api/health`, `POST /api/projects`, `GET /api/projects`, `POST /api/runs`, `GET /api/runs/{run_id}`, `POST /api/runs/{run_id}/decision`.
+- [`backend/app/flow/aigent_flow.py`](file:///Users/berke/aigent/backend/app/flow/aigent_flow.py) & [`backend/app/tools/git_ops.py`](file:///Users/berke/aigent/backend/app/tools/git_ops.py) — Preserved `.aigent_project.json` in workspace `.gitignore` and materialization; added `change_summary` property and optional `commit_message` / `approver_id` support to `approve_and_merge()` and `reject_and_rollback()`.
+- [`backend/tests/test_phase4_api.py`](file:///Users/berke/aigent/backend/tests/test_phase4_api.py) — Fast deterministic `TestClient` suite verifying health, project creation/duplication, RBAC `403` enforcement, async polling to `AWAITING_APPROVAL`, HITL `approve` (`APPROVED_MERGED` + `merge_commit`), and HITL `reject` (`REJECTED` + untouched `main`).
+
 ### Tests, Tooling & Reference Docs
 - [`backend/tests/test_phase2_flow.py`](file:///Users/berke/aigent/backend/tests/test_phase2_flow.py) — Tests boilerplate/sandbox isolation (`FrameworkLock` immutability & `../escape` rejection), deterministic 3-strike circuit breaker halt (`HALTED_CIRCUIT_BREAKER`), and live local Ollama FastAPI Task Tracker E2E flow.
 - [`backend/tests/test_nextjs_website.py`](file:///Users/berke/aigent/backend/tests/test_nextjs_website.py) — Separate test suite for Next.js App Router boilerplate + TSX validator (`test_nextjs_boilerplate_and_static_validator`) and live local Ollama Next.js portfolio generation (`test_nextjs_portfolio_website_local_ollama`) with `flow.usage_metrics` token usage reporting.
 - [`.vscode/settings.json`](file:///Users/berke/aigent/.vscode/settings.json) — Configures `python.defaultInterpreterPath` (`${workspaceFolder}/backend/.venv/bin/python`) and `python.analysis.extraPaths` (`backend`, `workspaces/proj-phase2-tasks`).
+- [`.gitignore`](file:///Users/berke/aigent/.gitignore), [`README.md`](file:///Users/berke/aigent/README.md), & [`workspaces/.gitkeep`](file:///Users/berke/aigent/workspaces/.gitkeep) — Added GitHub documentation, workspace ignore rules, initialized local Git repo on `main`, and installed GitHub CLI (`gh`).
 - [`PHASE2_EXPLANATION.txt`](file:///Users/berke/aigent/PHASE2_EXPLANATION.txt) & [`PHASE2_TEST_OUTPUT.txt`](file:///Users/berke/aigent/PHASE2_TEST_OUTPUT.txt) — Phase 2 code explanation and saved FastAPI `pytest` log.
 
 ---
@@ -68,6 +84,14 @@ Read [`aigent_project_rules.md`](file:///Users/berke/aigent/aigent_project_rules
    - Verified with both air-gapped TSX static checks and `npx --no-install tsc --noEmit`.
    - **Workspace:** [`workspaces/proj-website-demo/`](file:///Users/berke/aigent/workspaces/proj-website-demo) (`tailwind.config.ts`, `postcss.config.mjs`, `src/app/layout.tsx`, `src/app/page.tsx`, `src/components/HeroSection.tsx`, `src/components/ProjectShowcaseCard.tsx`, `src/components/ContactForm.tsx`).
    - Verified live rendering in browser via `npm install && npm run dev` at `http://localhost:3000` with dark-mode Tailwind CSS styling.
+
+3. **Phase 3 Security, Git Sandboxing & Phase 2 Unit Suite (`tests/test_phase3_security_git.py` + `tests/test_phase2_flow.py -k "not local_ollama"`):**
+   - **Result:** `7 passed, 1 deselected in 6.34s` with **0 warnings**.
+   - Verified unauthorized `user_id` blocking before LLM/disk access, `VIEWER`/`ENGINEER`/`ADMIN` RBAC permissions, `aigent/<run_id>` isolation + `--no-ff` merge to `main` + ephemeral diff wipe, `reject_and_rollback()` leaving `main` unmodified, and Next.js missing `public/` image QA rejection.
+
+4. **Phase 4 API + Phase 3 Security/Git + Phase 2 Unit Suite (`tests/test_phase4_api.py` + `tests/test_phase3_security_git.py` + `tests/test_phase2_flow.py -k "not local_ollama"`):**
+   - **Result:** `11 passed, 1 deselected in 7.86s` with **0 warnings**.
+   - Verified `GET /api/health`, `POST/GET /api/projects` + duplicate `400`, RBAC `403` on missing/unauthorized `X-User-Id`, non-blocking `POST /api/runs` (`202`) + polling `GET /api/runs/{run_id}`, HITL `approve` (`APPROVED_MERGED` + `merge_commit` + wiped `pending_diff`), and HITL `reject` (`REJECTED` + untouched `main`).
 
 ---
 
@@ -86,7 +110,17 @@ cd /Users/berke/aigent/backend
 source .venv/bin/activate
 PYTHONPATH=. pytest tests/test_nextjs_website.py -v -s
 
-# 3. Preview generated Next.js portfolio site
+# 3. Run fast Phase 4 API + Phase 3 RBAC/Git + Phase 2 unit tests (no Ollama needed)
+cd /Users/berke/aigent/backend
+source .venv/bin/activate
+PYTHONPATH=. pytest tests/test_phase4_api.py tests/test_phase3_security_git.py tests/test_phase2_flow.py -k "not local_ollama" -v
+
+# 4. Run AIGENT Control-Plane FastAPI server (Swagger UI at http://127.0.0.1:8000/docs)
+cd /Users/berke/aigent/backend
+source .venv/bin/activate
+PYTHONPATH=. uvicorn app.main:app --reload --port 8000
+
+# 5. Preview generated Next.js portfolio site
 cd /Users/berke/aigent/workspaces/proj-website-demo
 npm run dev
 ```
@@ -95,14 +129,9 @@ npm run dev
 
 ---
 
-## 5. Known Minor Issues & Next Steps (Phase 3+)
+## 5. Planned Next Milestone (Phase 5 — Frontend UI)
 
-### Minor Polish Items
-- **Placeholder `<img>` paths in Next.js:** `qwen2.5-coder:7b` emitted `<img src='/project1.jpg' ... />` inside `workspaces/proj-website-demo/src/app/page.tsx` even though `public/project*.jpg` does not exist (showing `[?]` icons in the browser). Adding a check in `_validate_nextjs_workspace` for missing local `/...` image assets in `public/` (or auto-enforcing Tailwind gradient/SVG placeholders) would catch this during QA.
-- **Pydantic deprecation warning in `backend/app/config.py`:** `Settings` uses legacy `class Config:` instead of `model_config = SettingsConfigDict(env_file=".env")`.
-
-### Planned Next Milestones (Phase 3 & Frontend)
-1. **RBAC Security (`backend/app/security/rbac.py`):** Enforce `user_id` access checks against every requested `project_id` on all API routes and workspace operations.
-2. **FastAPI Control-Plane API (`backend/`):** Expose endpoints to initialize projects with immutable `FrameworkLock`, trigger `AigentFlow`, stream/poll run state (`AigentState`), and handle stateless HITL Approve/Reject actions (`approve_and_merge()`).
-3. **Project-Scoped Git Sandboxing:** Branch/commit/diff/merge automation strictly inside `workspaces/<project_id>/` (no silent merges onto `main`).
-4. **Frontend UI (`frontend/`):** Flat-prompt natural language input connected to the Orchestrator, upfront `FrameworkLock` selectors on project initialization, and an interactive HITL Approval Gate card displaying modified files, unified diffs, and QA results.
+1. **Frontend UI (`frontend/`):** Build the Flat-Prompt UI (Vite/React or Next.js on `localhost:5173` / `localhost:3000`) connected to `http://localhost:8000/api/*` (`X-User-Id` header) with:
+   - Project initialization panel with upfront immutable `FrameworkLock` selectors (`POST /api/projects`, `GET /api/projects`).
+   - Single natural-language Epic prompt bar (`POST /api/runs`) with live stage/retry polling (`GET /api/runs/{run_id}`).
+   - Interactive HITL Approval Gate card showing modified files, real `git diff`, QA report, and Approve/Reject buttons (`POST /api/runs/{run_id}/decision`).

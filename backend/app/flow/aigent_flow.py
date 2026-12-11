@@ -33,6 +33,8 @@ from app.schemas.artifacts import (
     WBSOutput,
 )
 from app.schemas.state import AigentState, FrameworkLock, RunStage
+from app.security.rbac import rbac_manager
+from app.tools.git_ops import WorkspaceGitManager
 
 _FENCE_RE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\n(.*?)\n```\s*$", re.DOTALL)
 
@@ -86,10 +88,10 @@ def materialize_submission_in_workspace(
     boilerplate: dict[str, str],
     submission: CodeSubmission,
 ) -> tuple[list[str], str]:
-    """Reset workspace to clean boilerplate (preserving node_modules/.next), apply CodeSubmission, and compute diff."""
+    """Reset workspace to clean boilerplate (preserving .git/.gitignore/node_modules/.next), apply CodeSubmission, and compute diff."""
     workspace.mkdir(parents=True, exist_ok=True)
     for child in workspace.iterdir():
-        if child.name in ("node_modules", ".next"):
+        if child.name in (".git", ".gitignore", ".aigent_project.json", "node_modules", ".next"):
             continue
         if child.is_dir():
             shutil.rmtree(child)
@@ -141,6 +143,10 @@ _CLIENT_HOOK_RE = re.compile(
     r"|\bon(?:Submit|Click|Change)\s*="
 )
 _USE_CLIENT_RE = re.compile(r"""^\s*(?://[^\n]*\n|\s)*['"]use client['"]\s*;?""")
+_LOCAL_IMG_SRC_RE = re.compile(
+    r"""\b(?:src|imageSrc)\s*=\s*['"](/[^'"?#]+?\.(?:png|jpe?g|gif|webp|svg|ico|avif))(?:\?[^'"]*)?['"]""",
+    re.IGNORECASE,
+)
 
 
 def _check_ts_delimiters(source: str, rel_path: str) -> str | None:
@@ -280,7 +286,7 @@ def _validate_nextjs_workspace(
         p
         for p in workspace.rglob("*")
         if p.is_file()
-        and p.suffix in (".ts", ".tsx")
+        and p.suffix in (".ts", ".tsx", ".jsx")
         and "node_modules" not in p.parts
         and ".next" not in p.parts
     )
@@ -306,11 +312,19 @@ def _validate_nextjs_workspace(
             if not _resolve_ts_import(workspace, ts_file, spec):
                 errors.append(f"Unresolved internal import '{spec}' in {rel}")
 
-        if ts_file.suffix == ".tsx" and _CLIENT_HOOK_RE.search(source):
-            if not _USE_CLIENT_RE.match(source):
+        if ts_file.suffix in (".tsx", ".jsx"):
+            if _CLIENT_HOOK_RE.search(source) and not _USE_CLIENT_RE.match(source):
                 errors.append(
                     f"Missing '\"use client\";' directive at top of interactive component {rel}"
                 )
+            for asset_path in _LOCAL_IMG_SRC_RE.findall(source):
+                expected_asset = workspace / "public" / asset_path.lstrip("/")
+                if not expected_asset.exists():
+                    errors.append(
+                        f"Missing local image asset '{asset_path}' referenced in {rel} "
+                        "(not found under public/). Use inline SVG or Tailwind CSS gradient "
+                        "placeholders instead of referencing non-existent local images."
+                    )
 
     if errors:
         return False, "Next.js/TypeScript static check failed:\n" + "\n".join(errors)
@@ -418,12 +432,22 @@ class AigentFlow(Flow[AigentState]):
 
     _locked_snapshot: FrameworkLock | None = PrivateAttr(default=None)
     _modified_files: list[str] = PrivateAttr(default_factory=list)
+    _git_manager: WorkspaceGitManager = PrivateAttr(default_factory=WorkspaceGitManager)
+    _change_summary: str = PrivateAttr(default="")
+
+    @property
+    def change_summary(self) -> str:
+        """Return the HITL Change Summary generated when pausing at AWAITING_APPROVAL."""
+        return self._change_summary
 
     def __init__(self, **kwargs: Any) -> None:
         # Enforce zero cross-project memory and zero external tracing by default
         kwargs.setdefault("memory", None)
         kwargs.setdefault("tracing", False)
         super().__init__(**kwargs)
+
+    def _effective_run_id(self) -> str:
+        return (self.state.run_id or getattr(self.state, "id", "") or "run-default").strip()
 
     def _verify_lock(self) -> FrameworkLock:
         """Enforce immutable FrameworkLock and 0% drift across all Flow stages."""
@@ -445,6 +469,7 @@ class AigentFlow(Flow[AigentState]):
         self._verify_lock()
         if not self.state.project_id:
             raise ValueError("AigentState.project_id is required for workspace isolation.")
+        rbac_manager.authorize(self.state.user_id, self.state.project_id, "execute")
 
         self.state.stage = RunStage.PLANNING
         wbs = run_orchestrator_wbs_crew(self.state)
@@ -475,7 +500,7 @@ class AigentFlow(Flow[AigentState]):
 
     @listen(or_("design_architecture", "RETRY_CODING"))
     def run_coding_squad(self) -> CodeSubmission:
-        """Step 3: Coding Squad writes modular business logic & tests inside workspaces/<project_id>/."""
+        """Step 3: Coding Squad writes modular business logic & tests on isolated Git branch inside workspaces/<project_id>/."""
         lock = self._verify_lock()
         self.state.stage = RunStage.CODING
 
@@ -483,13 +508,18 @@ class AigentFlow(Flow[AigentState]):
         submission = run_coding_crew(self.state, boilerplate)
 
         workspace = get_project_workspace(self.state.project_id)
-        modified_files, unified_diff = materialize_submission_in_workspace(
+        run_id = self._effective_run_id()
+        branch = self._git_manager.checkout_run_branch(workspace, run_id)
+        self.state.git_branch = branch
+
+        modified_files, _ = materialize_submission_in_workspace(
             workspace=workspace,
             boilerplate=boilerplate,
             submission=submission,
         )
+        git_diff = self._git_manager.stage_and_get_diff(workspace, run_id)
         self._modified_files = modified_files
-        self.state.pending_diff = unified_diff
+        self.state.pending_diff = git_diff
         return submission
 
     @listen(run_coding_squad)
@@ -536,7 +566,8 @@ class AigentFlow(Flow[AigentState]):
         """Step 5a: Pause at AWAITING_APPROVAL and emit Change Summary without merging."""
         self._verify_lock()
         self.state.stage = RunStage.AWAITING_APPROVAL
-        return build_hitl_change_summary(self.state, self._modified_files)
+        self._change_summary = build_hitl_change_summary(self.state, self._modified_files)
+        return self._change_summary
 
     @listen("CIRCUIT_BREAKER_TRIPPED")
     def halt_circuit_breaker(self) -> str:
@@ -548,16 +579,63 @@ class AigentFlow(Flow[AigentState]):
             f"Last error trace:\n{self.state.error_trace}"
         )
 
-    def approve_and_merge(self) -> AigentState:
-        """Explicit HITL confirmation handler: transitions to APPROVED_MERGED and wipes ephemeral sprint memory."""
+    def approve_and_merge(
+        self,
+        commit_message: str | None = None,
+        approver_id: str | None = None,
+    ) -> AigentState:
+        """Explicit HITL confirmation handler: authorizes RBAC, merges aigent/<run_id> into main, and wipes ephemeral sprint memory."""
         self._verify_lock()
+        actor = approver_id if approver_id is not None else self.state.user_id
+        rbac_manager.authorize(actor, self.state.project_id, "approve")
         if self.state.stage != RunStage.AWAITING_APPROVAL or not self.state.qa_passed:
             raise RuntimeError(
                 "Cannot approve/merge unless Flow is paused at AWAITING_APPROVAL with qa_passed=True."
             )
+
+        workspace = get_project_workspace(self.state.project_id)
+        run_id = self._effective_run_id()
+        commit_msg = (
+            commit_message.strip()
+            if commit_message and commit_message.strip()
+            else f"feat({self.state.project_id}): {self.state.epic_prompt[:72] or run_id}"
+        )
+        merge_sha = self._git_manager.commit_and_merge_to_main(
+            workspace=workspace,
+            run_id=run_id,
+            commit_message=commit_msg,
+        )
+
+        self.state.merge_commit = merge_sha
         self.state.stage = RunStage.APPROVED_MERGED
         # Ephemeral Sprint Memory auto-wipe (Rule 3)
         self.state.pending_diff = ""
         self.state.error_trace = ""
+        self._change_summary = ""
+        self._modified_files.clear()
+        return self.state
+
+    def reject_and_rollback(self, approver_id: str | None = None) -> AigentState:
+        """Explicit HITL rejection handler: authorizes RBAC, discards aigent/<run_id>, leaves main untouched, and wipes sprint memory."""
+        self._verify_lock()
+        actor = approver_id if approver_id is not None else self.state.user_id
+        rbac_manager.authorize(actor, self.state.project_id, "approve")
+        if self.state.stage not in (
+            RunStage.AWAITING_APPROVAL,
+            RunStage.HALTED_CIRCUIT_BREAKER,
+        ):
+            raise RuntimeError(
+                "Cannot reject/rollback unless Flow is paused at AWAITING_APPROVAL or HALTED_CIRCUIT_BREAKER."
+            )
+
+        workspace = get_project_workspace(self.state.project_id)
+        run_id = self._effective_run_id()
+        self._git_manager.discard_run_branch(workspace=workspace, run_id=run_id)
+
+        self.state.stage = RunStage.REJECTED
+        # Ephemeral Sprint Memory auto-wipe (Rule 3)
+        self.state.pending_diff = ""
+        self.state.error_trace = ""
+        self._change_summary = ""
         self._modified_files.clear()
         return self.state
