@@ -75,6 +75,13 @@ class AigentControlPlane:
         project = ProjectResponse.model_validate_json(
             meta_path.read_text(encoding="utf-8")
         )
+        if rbac_manager.get_role(project.owner_id, project.project_id) is None:
+            try:
+                rbac_manager.register_project_owner(
+                    project.owner_id, project.project_id
+                )
+            except AccessDeniedError:
+                pass
         with self._lock:
             self._projects[project_id] = project
         return project
@@ -134,6 +141,18 @@ class AigentControlPlane:
                         project = ProjectResponse.model_validate_json(
                             meta_path.read_text(encoding="utf-8")
                         )
+                        if (
+                            rbac_manager.get_role(
+                                project.owner_id, project.project_id
+                            )
+                            is None
+                        ):
+                            try:
+                                rbac_manager.register_project_owner(
+                                    project.owner_id, project.project_id
+                                )
+                            except AccessDeniedError:
+                                pass
                         discovered[project.project_id] = project
                     except Exception:
                         continue
@@ -151,10 +170,15 @@ class AigentControlPlane:
         self, user_id: str, project_id: str, epic_prompt: str
     ) -> RunStatusResponse:
         """Authorize 'execute', initialize AigentFlow, and dispatch execution on a daemon thread."""
-        # Strictly verify RBAC before spawning any thread or touching project resources
-        rbac_manager.authorize(user_id, project_id, "execute")
+        uid = user_id.strip() if isinstance(user_id, str) else ""
+        if not uid:
+            raise AccessDeniedError("Missing X-User-Id header.")
 
+        # Hydrate project metadata & owner RBAC from .aigent_project.json (survives uvicorn --reload)
         project = self._load_project(project_id)
+
+        # Strictly verify RBAC before spawning any thread or running any LLM
+        rbac_manager.authorize(uid, project_id, "execute")
         run_id = f"run-{uuid.uuid4().hex[:8]}"
 
         flow = AigentFlow()

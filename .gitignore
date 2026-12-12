@@ -13,9 +13,17 @@ __pycache__/
 workspaces/*
 !workspaces/.gitkeep
 
-# Node / Next.js artifacts
+# Node / Next.js / Vite artifacts
 node_modules/
 .next/
+dist/
+frontend/dist/
 
 # OS & editor junk
 .DS_Store
+
+#explanation for me 
+CODE_CHANGES_GUIDE.md
+
+#daily messages for antigravity
+DAILY_REPORT_2026-12-12.md

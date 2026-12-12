@@ -1,7 +1,9 @@
 # AIGENT — Development Progress Log & Session Memory
 
-**Date:** 2026-12-11  
-**Milestone:** Phase 4 Complete (FastAPI Control-Plane API, Async Run Manager & HITL Decision Endpoints)
+**Date:** 2026-12-12  
+**Milestone:** Phase 5 Complete (Antigravity-Style Flat-Prompt Frontend UI + End-to-End Local Stack)  
+**Companion Human-Readable Changelog (MUST UPDATE AFTER EVERY CODE CHANGE):** [`CODE_CHANGES_GUIDE.md`](file:///Users/berke/aigent/CODE_CHANGES_GUIDE.md)  
+**Latest Daily Engineering Report:** [`DAILY_REPORT_2026-12-12.md`](file:///Users/berke/aigent/DAILY_REPORT_2026-12-12.md)
 
 ---
 
@@ -63,11 +65,22 @@ Read [`aigent_project_rules.md`](file:///Users/berke/aigent/aigent_project_rules
 - [`backend/app/flow/aigent_flow.py`](file:///Users/berke/aigent/backend/app/flow/aigent_flow.py) & [`backend/app/tools/git_ops.py`](file:///Users/berke/aigent/backend/app/tools/git_ops.py) — Preserved `.aigent_project.json` in workspace `.gitignore` and materialization; added `change_summary` property and optional `commit_message` / `approver_id` support to `approve_and_merge()` and `reject_and_rollback()`.
 - [`backend/tests/test_phase4_api.py`](file:///Users/berke/aigent/backend/tests/test_phase4_api.py) — Fast deterministic `TestClient` suite verifying health, project creation/duplication, RBAC `403` enforcement, async polling to `AWAITING_APPROVAL`, HITL `approve` (`APPROVED_MERGED` + `merge_commit`), and HITL `reject` (`REJECTED` + untouched `main`).
 
+### Phase 5: Antigravity-Style Flat-Prompt Frontend UI (2026-12-12)
+- [`frontend/package.json`](file:///Users/berke/aigent/frontend/package.json), [`frontend/vite.config.ts`](file:///Users/berke/aigent/frontend/vite.config.ts), [`frontend/tailwind.config.js`](file:///Users/berke/aigent/frontend/tailwind.config.js), [`frontend/postcss.config.js`](file:///Users/berke/aigent/frontend/postcss.config.js), & [`frontend/index.html`](file:///Users/berke/aigent/frontend/index.html) — Air-gapped Vite + React 18 + TypeScript + Tailwind CSS v3 + `lucide-react` setup on port `5173` (zero external CDNs, fonts, or telemetry).
+- [`frontend/src/api/client.ts`](file:///Users/berke/aigent/frontend/src/api/client.ts) — Typed HTTP client talking exclusively to `http://127.0.0.1:8000/api` (`VITE_API_BASE_URL`), attaching `X-User-Id` on every request (`checkHealth`, `listProjects`, `createProject`, `startRun`, `getRunStatus`, `submitDecision`) and surfacing structured `403`/`400`/`404`/`409` messages.
+- [`frontend/src/components/TopBar.tsx`](file:///Users/berke/aigent/frontend/src/components/TopBar.tsx) — Live Ollama air-gapped health pill, project switcher + `+ New Project`, immutable `FrameworkLock` pill (`🔒 Framework · Pattern · Language`), and `X-User-Id` RBAC user switcher.
+- [`frontend/src/components/NewProjectModal.tsx`](file:///Users/berke/aigent/frontend/src/components/NewProjectModal.tsx) — Upfront project initialization modal locking `target_framework`, `architecture_pattern`, and auto-filled `language`.
+- [`frontend/src/components/PromptBar.tsx`](file:///Users/berke/aigent/frontend/src/components/PromptBar.tsx) — Flat natural-language Epic prompt bar connected to the Orchestrator with framework-matched quick-fill example chips and `⌘/Ctrl + Enter` dispatch.
+- [`frontend/src/components/ExecutionPipeline.tsx`](file:///Users/berke/aigent/frontend/src/components/ExecutionPipeline.tsx) — Horizontal 5-stage stepper (`PLANNING` → `ARCHITECTING` → `CODING` → `QA_VERIFYING` → `AWAITING_APPROVAL`), `retry_count / 3` badge, `aigent/<run_id>` branch pill, and collapsible WBS / Architecture / QA drawers.
+- [`frontend/src/components/ApprovalGateCard.tsx`](file:///Users/berke/aigent/frontend/src/components/ApprovalGateCard.tsx) — Interactive HITL gate with color-coded unified `git diff` viewer, optional commit message input, **Approve & Merge to `main`** / **Reject & Rollback** actions, and terminal outcome banners (`APPROVED_MERGED`, `REJECTED`, `HALTED_CIRCUIT_BREAKER`).
+- [`frontend/src/App.tsx`](file:///Users/berke/aigent/frontend/src/App.tsx) — High-contrast `bg-zinc-950` dark assembly with 2s run polling while in-flight and automatic stop on paused/terminal stages.
+- [`backend/app/main.py`](file:///Users/berke/aigent/backend/app/main.py) & [`backend/app/services/run_manager.py`](file:///Users/berke/aigent/backend/app/services/run_manager.py) — Added `http://127.0.0.1:5173` / `http://127.0.0.1:3000` CORS origins and auto-restored project owner RBAC grants from `.aigent_project.json` across backend reloads.
+
 ### Tests, Tooling & Reference Docs
 - [`backend/tests/test_phase2_flow.py`](file:///Users/berke/aigent/backend/tests/test_phase2_flow.py) — Tests boilerplate/sandbox isolation (`FrameworkLock` immutability & `../escape` rejection), deterministic 3-strike circuit breaker halt (`HALTED_CIRCUIT_BREAKER`), and live local Ollama FastAPI Task Tracker E2E flow.
 - [`backend/tests/test_nextjs_website.py`](file:///Users/berke/aigent/backend/tests/test_nextjs_website.py) — Separate test suite for Next.js App Router boilerplate + TSX validator (`test_nextjs_boilerplate_and_static_validator`) and live local Ollama Next.js portfolio generation (`test_nextjs_portfolio_website_local_ollama`) with `flow.usage_metrics` token usage reporting.
 - [`.vscode/settings.json`](file:///Users/berke/aigent/.vscode/settings.json) — Configures `python.defaultInterpreterPath` (`${workspaceFolder}/backend/.venv/bin/python`) and `python.analysis.extraPaths` (`backend`, `workspaces/proj-phase2-tasks`).
-- [`.gitignore`](file:///Users/berke/aigent/.gitignore), [`README.md`](file:///Users/berke/aigent/README.md), & [`workspaces/.gitkeep`](file:///Users/berke/aigent/workspaces/.gitkeep) — Added GitHub documentation, workspace ignore rules, initialized local Git repo on `main`, and installed GitHub CLI (`gh`).
+- [`.gitignore`](file:///Users/berke/aigent/.gitignore), [`README.md`](file:///Users/berke/aigent/README.md), & [`workspaces/.gitkeep`](file:///Users/berke/aigent/workspaces/.gitkeep) — Added comprehensive GitHub documentation (full clone/install/2-terminal run/test/generated-app guide, Mermaid architecture diagram, API reference, and configuration table), workspace ignore rules, initialized local Git repo on `main`, and installed GitHub CLI (`gh`).
 - [`PHASE2_EXPLANATION.txt`](file:///Users/berke/aigent/PHASE2_EXPLANATION.txt) & [`PHASE2_TEST_OUTPUT.txt`](file:///Users/berke/aigent/PHASE2_TEST_OUTPUT.txt) — Phase 2 code explanation and saved FastAPI `pytest` log.
 
 ---
@@ -93,45 +106,51 @@ Read [`aigent_project_rules.md`](file:///Users/berke/aigent/aigent_project_rules
    - **Result:** `11 passed, 1 deselected in 7.86s` with **0 warnings**.
    - Verified `GET /api/health`, `POST/GET /api/projects` + duplicate `400`, RBAC `403` on missing/unauthorized `X-User-Id`, non-blocking `POST /api/runs` (`202`) + polling `GET /api/runs/{run_id}`, HITL `approve` (`APPROVED_MERGED` + `merge_commit` + wiped `pending_diff`), and HITL `reject` (`REJECTED` + untouched `main`).
 
+5. **Phase 5 Frontend Build (`npm run build` in `frontend/`):**
+   - **Result:** `tsc -b && vite build` succeeded in `963ms` with **0 TypeScript/Vite errors** and **0 npm vulnerabilities**.
+
+6. **QA → Coder Retry Loop & Next.js Prompt/Static Validation Polish (`crews.py`, `aigent_flow.py`, `state.py`):**
+   - Fixed prompt truncation & recency attention on QA retries: moved `URGENT QA FAILURE ON PREVIOUS ATTEMPT` (`error_trace`) to the **very bottom** of `Task.description`, replaced the bloated 9-file boilerplate `git diff` with clean coder-submitted file snapshots (`AigentState.previous_files_context`, wiped on approve/reject), compacted starter boilerplate listing on `retry_count > 0`, and passed `extra_body={"options": {"num_ctx": 8192}}` (`context_window_size=8192`).
+   - Strengthened Next.js coder rules and air-gapped static checks (`_validate_nextjs_workspace`): line-1 `"use client";` guidance on interactive components and `src/app/page.tsx`, explicit check catching invalid TypeScript symbol imports from `.css` files (e.g. `import { Feature } from '@/app/globals.css'`), and explicit check catching unimported React hooks (`useState`, `useEffect`, etc.).
+   - Added Next.js vertical landing-page layout rules in `crews.py` (`min-h-screen bg-slate-950 text-slate-100`, `<header>`, `<section>` blocks in `max-w-6xl mx-auto px-6 py-16 space-y-20`, forbidding bare horizontal `flex` on `<main>`, forbidding placeholder `"Feature 1"` copy and full-page `onClick` wrappers).
+   - Fixed `AigentControlPlane.start_run()` in `run_manager.py` to hydrate `.aigent_project.json` + owner RBAC before `rbac_manager.authorize(...)` so `POST /api/runs` works immediately after `uvicorn --reload` without requiring a frontend page refresh.
+   - **Surgical Broken-File Delta Retries & Zero-Token Auto-Heal (`aigent_flow.py`, `crews.py`, `state.py`):**
+     - Added `_auto_heal_source()` during workspace materialization to deterministically fix trivial 1-line `7B` omissions in **0 LLM tokens** before QA runs: auto-prepending `"use client";` on interactive `.tsx`/`.jsx`, auto-importing missing React hooks (`useState`, `useEffect`, etc.) from `"react"`, and auto-fixing bare `TestClient()` -> `TestClient(app)` in FastAPI tests.
+     - Added `AigentState.submitted_files_map` (auto-wiped on `approve_and_merge()` / `reject_and_rollback()`) and `prior_submitted_files` support in `materialize_submission_in_workspace()` so healthy files from prior attempts stay preserved on disk during retries while keeping the complete unified `git diff` against `main` for HITL approval.
+     - Added `select_broken_files_for_retry()` and a lean `SURGICAL QA REPAIR MODE` prompt in `run_coding_crew()` on `retry_count > 0` that omits WBS, ArchitectureSpec, Boilerplate, and healthy file source code—sending **only** the broken file(s) referenced in `error_trace` and instructing `qwen2.5-coder:7b` to return **only** the patched file(s) (~70–85% token reduction on retries).
+   - **Result:** `15 passed, 2 deselected` in `tests/test_phase4_api.py`, `tests/test_phase3_security_git.py`, `tests/test_phase2_flow.py`, and `tests/test_nextjs_website.py`.
+
 ---
 
-## 4. Quick Commands to Resume Development
+## 4. Quick Commands to Run AIGENT (2-Terminal Full Stack)
 
 Ensure local Ollama is running (`http://localhost:11434`) with `qwen2.5:7b` and `qwen2.5-coder:7b` available (`ollama list`).
 
 ```zsh
-# 1. Run FastAPI Phase 2 tests (full live local Ollama suite)
-cd /Users/berke/aigent/backend
-source .venv/bin/activate
-PYTHONPATH=. pytest tests/test_phase2_flow.py -v -s
-
-# 2. Run Next.js website generation & verification suite
-cd /Users/berke/aigent/backend
-source .venv/bin/activate
-PYTHONPATH=. pytest tests/test_nextjs_website.py -v -s
-
-# 3. Run fast Phase 4 API + Phase 3 RBAC/Git + Phase 2 unit tests (no Ollama needed)
-cd /Users/berke/aigent/backend
-source .venv/bin/activate
-PYTHONPATH=. pytest tests/test_phase4_api.py tests/test_phase3_security_git.py tests/test_phase2_flow.py -k "not local_ollama" -v
-
-# 4. Run AIGENT Control-Plane FastAPI server (Swagger UI at http://127.0.0.1:8000/docs)
+# Terminal 1 — Start AIGENT FastAPI Control Plane (port 8000)
 cd /Users/berke/aigent/backend
 source .venv/bin/activate
 PYTHONPATH=. uvicorn app.main:app --reload --port 8000
 
-# 5. Preview generated Next.js portfolio site
-cd /Users/berke/aigent/workspaces/proj-website-demo
+# Terminal 2 — Start AIGENT Flat-Prompt Frontend UI (http://127.0.0.1:5173)
+cd /Users/berke/aigent/frontend
 npm run dev
 ```
 
+### Verification Suites
+```zsh
+# Fast Phase 4 API + Phase 3 RBAC/Git + Phase 2 unit tests (no Ollama needed)
+cd /Users/berke/aigent/backend
+source .venv/bin/activate
+PYTHONPATH=. pytest tests/test_phase4_api.py tests/test_phase3_security_git.py tests/test_phase2_flow.py -k "not local_ollama" -v
+
+# Full live local Ollama E2E tests (FastAPI & Next.js)
+PYTHONPATH=. pytest tests/test_phase2_flow.py -v -s
+PYTHONPATH=. pytest tests/test_nextjs_website.py -v -s
+
+# Production frontend typecheck & bundle check
+cd /Users/berke/aigent/frontend
+npm run build
+```
+
 *(Note: Running CrewAI tests inside a restricted sandbox that blocks `/Users/berke/Library/Application Support/crewai/credentials/secret.key` requires running outside that restriction.)*
-
----
-
-## 5. Planned Next Milestone (Phase 5 — Frontend UI)
-
-1. **Frontend UI (`frontend/`):** Build the Flat-Prompt UI (Vite/React or Next.js on `localhost:5173` / `localhost:3000`) connected to `http://localhost:8000/api/*` (`X-User-Id` header) with:
-   - Project initialization panel with upfront immutable `FrameworkLock` selectors (`POST /api/projects`, `GET /api/projects`).
-   - Single natural-language Epic prompt bar (`POST /api/runs`) with live stage/retry polling (`GET /api/runs/{run_id}`).
-   - Interactive HITL Approval Gate card showing modified files, real `git diff`, QA report, and Approve/Reject buttons (`POST /api/runs/{run_id}/decision`).

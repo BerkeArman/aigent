@@ -43,6 +43,8 @@ class AigentState(BaseModel):
     wbs_summary: str = ""
     architecture_spec: str = ""
     pending_diff: str = ""
+    previous_files_context: str = ""
+    submitted_files_map: dict[str, str] = Field(default_factory=dict)
     qa_passed: bool = False
     qa_report: str = ""
 

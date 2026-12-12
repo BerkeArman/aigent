@@ -83,12 +83,80 @@ def _safe_workspace_target(workspace: Path, relative_file_path: str) -> Path:
     return target
 
 
+_IMPORT_RE = re.compile(
+    r"""(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]"""
+)
+_CSS_SYMBOL_IMPORT_RE = re.compile(
+    r"""\bimport\s+[^;'"]+\s+from\s+['"]([^'"]+\.css)['"]"""
+)
+_BARE_HOOK_CALL_RE = re.compile(
+    r"""(?<!\.)\b(useState|useEffect|useRef|useReducer|useCallback|useMemo)\s*(?:<[^>]+>)?\s*\("""
+)
+_REACT_IMPORT_STMT_RE = re.compile(
+    r"""\bimport\s+([\s\S]*?)\s+from\s+['"]react['"]"""
+)
+_CLIENT_HOOK_RE = re.compile(
+    r"\b(?:useState|useEffect|useRef|useReducer|useCallback|useMemo)\s*(?:<[^>]+>)?\s*\("
+    r"|\bon(?:Submit|Click|Change)\s*="
+)
+_USE_CLIENT_RE = re.compile(r"""^\s*(?://[^\n]*\n|\s)*['"]use client['"]\s*;?""")
+_LOCAL_IMG_SRC_RE = re.compile(
+    r"""\b(?:src|imageSrc)\s*=\s*['"](/[^'"?#]+?\.(?:png|jpe?g|gif|webp|svg|ico|avif))(?:\?[^'"]*)?['"]""",
+    re.IGNORECASE,
+)
+
+
+def _auto_heal_source(
+    rel_norm: str,
+    source: str,
+    is_nextjs: bool,
+    is_fastapi: bool,
+) -> str:
+    """Deterministically heal trivial 1-line 7B omissions in 0 LLM tokens before QA runs."""
+    if is_nextjs and rel_norm.endswith((".tsx", ".jsx", ".ts")):
+        # 1. Auto-prepend '"use client";' on interactive JSX/TSX components
+        if (
+            rel_norm.endswith((".tsx", ".jsx"))
+            and _CLIENT_HOOK_RE.search(source)
+            and not _USE_CLIENT_RE.match(source)
+        ):
+            source = '"use client";\n\n' + source.lstrip()
+
+        # 2. Auto-import missing bare React hooks (useState, useEffect, etc.)
+        used_hooks = sorted(set(_BARE_HOOK_CALL_RE.findall(source)))
+        if used_hooks:
+            react_imports = " ".join(_REACT_IMPORT_STMT_RE.findall(source))
+            missing_hooks = [
+                h for h in used_hooks if not re.search(rf"\b{h}\b", react_imports)
+            ]
+            if missing_hooks:
+                hook_stmt = f'import {{ {", ".join(missing_hooks)} }} from "react";\n'
+                uc_match = _USE_CLIENT_RE.match(source)
+                if uc_match:
+                    insert_at = uc_match.end()
+                    if insert_at < len(source) and source[insert_at] == "\n":
+                        insert_at += 1
+                    source = source[:insert_at] + hook_stmt + source[insert_at:]
+                else:
+                    source = hook_stmt + source
+
+    elif is_fastapi and rel_norm.endswith(".py"):
+        # Auto-heal bare TestClient() -> TestClient(app) in unit tests
+        if rel_norm.startswith("tests/") and re.search(r"\bTestClient\(\s*\)", source):
+            source = re.sub(r"\bTestClient\(\s*\)", "TestClient(app)", source)
+            if "from src.main import app" not in source:
+                source = "from src.main import app\n" + source
+
+    return source
+
+
 def materialize_submission_in_workspace(
     workspace: Path,
     boilerplate: dict[str, str],
     submission: CodeSubmission,
-) -> tuple[list[str], str]:
-    """Reset workspace to clean boilerplate (preserving .git/.gitignore/node_modules/.next), apply CodeSubmission, and compute diff."""
+    prior_submitted_files: dict[str, str] | None = None,
+) -> tuple[list[str], str, dict[str, str]]:
+    """Reset workspace to clean boilerplate, preserve prior healthy files on delta retries, apply CodeSubmission, and compute diff."""
     workspace.mkdir(parents=True, exist_ok=True)
     for child in workspace.iterdir():
         if child.name in (".git", ".gitignore", ".aigent_project.json", "node_modules", ".next"):
@@ -104,15 +172,29 @@ def materialize_submission_in_workspace(
         bp_target.parent.mkdir(parents=True, exist_ok=True)
         bp_target.write_text(content, encoding="utf-8")
 
-    # 2. Apply Coding Squad artifacts and compute unified diffs
-    modified_files: list[str] = []
-    diffs: list[str] = []
+    is_nextjs = "next.config.mjs" in boilerplate
+    is_fastapi = "src/routers/health.py" in boilerplate
 
+    # 2. Merge prior attempt files (if delta retry) with newly submitted patched files
+    merged_files: dict[str, str] = dict(prior_submitted_files or {})
     for artifact in submission.files:
         target = _safe_workspace_target(workspace, artifact.file_path)
         rel_norm = str(target.relative_to(workspace)).replace("\\", "/")
         clean_content = _strip_markdown_fences(artifact.content)
+        healed_content = _auto_heal_source(
+            rel_norm=rel_norm,
+            source=clean_content,
+            is_nextjs=is_nextjs,
+            is_fastapi=is_fastapi,
+        )
+        merged_files[rel_norm] = healed_content
 
+    # 3. Materialize merged artifacts and compute unified diffs against starter boilerplate
+    modified_files: list[str] = []
+    diffs: list[str] = []
+
+    for rel_norm, final_content in merged_files.items():
+        target = _safe_workspace_target(workspace, rel_norm)
         before_content = boilerplate.get(rel_norm, "")
         from_label = f"a/{rel_norm}" if rel_norm in boilerplate else "/dev/null"
         to_label = f"b/{rel_norm}"
@@ -120,7 +202,7 @@ def materialize_submission_in_workspace(
         diff_lines = list(
             difflib.unified_diff(
                 before_content.splitlines(keepends=True),
-                clean_content.splitlines(keepends=True),
+                final_content.splitlines(keepends=True),
                 fromfile=from_label,
                 tofile=to_label,
             )
@@ -129,24 +211,10 @@ def materialize_submission_in_workspace(
             diffs.append("".join(diff_lines))
 
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(clean_content, encoding="utf-8")
+        target.write_text(final_content, encoding="utf-8")
         modified_files.append(rel_norm)
 
-    return modified_files, "\n".join(diffs)
-
-
-_IMPORT_RE = re.compile(
-    r"""(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]"""
-)
-_CLIENT_HOOK_RE = re.compile(
-    r"\b(?:useState|useEffect|useRef|useReducer|useCallback|useMemo)\s*\("
-    r"|\bon(?:Submit|Click|Change)\s*="
-)
-_USE_CLIENT_RE = re.compile(r"""^\s*(?://[^\n]*\n|\s)*['"]use client['"]\s*;?""")
-_LOCAL_IMG_SRC_RE = re.compile(
-    r"""\b(?:src|imageSrc)\s*=\s*['"](/[^'"?#]+?\.(?:png|jpe?g|gif|webp|svg|ico|avif))(?:\?[^'"]*)?['"]""",
-    re.IGNORECASE,
-)
+    return modified_files, "\n".join(diffs), merged_files
 
 
 def _check_ts_delimiters(source: str, rel_path: str) -> str | None:
@@ -308,14 +376,33 @@ def _validate_nextjs_workspace(
         if delim_err:
             errors.append(delim_err)
 
+        for css_spec in _CSS_SYMBOL_IMPORT_RE.findall(source):
+            if not css_spec.endswith(".module.css"):
+                errors.append(
+                    f"Invalid named/default import from CSS file '{css_spec}' in {rel}. "
+                    f"Never import TypeScript interfaces or components from .css files — "
+                    f"define interfaces inline inside {rel}."
+                )
+
         for spec in _IMPORT_RE.findall(source):
             if not _resolve_ts_import(workspace, ts_file, spec):
                 errors.append(f"Unresolved internal import '{spec}' in {rel}")
 
+        used_hooks = sorted(set(_BARE_HOOK_CALL_RE.findall(source)))
+        if used_hooks:
+            react_imports = " ".join(_REACT_IMPORT_STMT_RE.findall(source))
+            for hook in used_hooks:
+                if not re.search(rf"\b{hook}\b", react_imports):
+                    errors.append(
+                        f"React hook '{hook}' is used in {rel} without being imported from 'react'. "
+                        f"Add `import {{ {hook} }} from \"react\";` at the top of {rel}."
+                    )
+
         if ts_file.suffix in (".tsx", ".jsx"):
             if _CLIENT_HOOK_RE.search(source) and not _USE_CLIENT_RE.match(source):
                 errors.append(
-                    f"Missing '\"use client\";' directive at top of interactive component {rel}"
+                    f"Missing '\"use client\";' directive on line 1 of interactive component {rel}. "
+                    f"Put '\"use client\";' as the very first line of {rel}."
                 )
             for asset_path in _LOCAL_IMG_SRC_RE.findall(source):
                 expected_asset = workspace / "public" / asset_path.lstrip("/")
@@ -512,14 +599,25 @@ class AigentFlow(Flow[AigentState]):
         branch = self._git_manager.checkout_run_branch(workspace, run_id)
         self.state.git_branch = branch
 
-        modified_files, _ = materialize_submission_in_workspace(
+        prior_files = (
+            dict(self.state.submitted_files_map)
+            if self.state.retry_count > 0
+            else None
+        )
+        modified_files, _, merged_files = materialize_submission_in_workspace(
             workspace=workspace,
             boilerplate=boilerplate,
             submission=submission,
+            prior_submitted_files=prior_files,
         )
         git_diff = self._git_manager.stage_and_get_diff(workspace, run_id)
         self._modified_files = modified_files
         self.state.pending_diff = git_diff
+        self.state.submitted_files_map = merged_files
+        self.state.previous_files_context = "\n\n".join(
+            f"--- FILE: {rel_path} ---\n{content.rstrip()}"
+            for rel_path, content in merged_files.items()
+        )
         return submission
 
     @listen(run_coding_squad)
@@ -610,6 +708,8 @@ class AigentFlow(Flow[AigentState]):
         self.state.stage = RunStage.APPROVED_MERGED
         # Ephemeral Sprint Memory auto-wipe (Rule 3)
         self.state.pending_diff = ""
+        self.state.previous_files_context = ""
+        self.state.submitted_files_map.clear()
         self.state.error_trace = ""
         self._change_summary = ""
         self._modified_files.clear()
@@ -635,6 +735,8 @@ class AigentFlow(Flow[AigentState]):
         self.state.stage = RunStage.REJECTED
         # Ephemeral Sprint Memory auto-wipe (Rule 3)
         self.state.pending_diff = ""
+        self.state.previous_files_context = ""
+        self.state.submitted_files_map.clear()
         self.state.error_trace = ""
         self._change_summary = ""
         self._modified_files.clear()

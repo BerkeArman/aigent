@@ -346,3 +346,237 @@ def test_nextjs_missing_public_image_asset_fails_qa(tmp_path):
         ws, lock, ["src/components/Card.tsx", "src/app/page.tsx"]
     )
     assert passed is True, output
+
+
+def test_nextjs_css_symbol_import_and_unimported_hook_fail_qa(tmp_path):
+    """Importing symbols from .css or calling useState without importing from 'react' fails QA."""
+    lock = FrameworkLock(
+        target_framework="Next.js",
+        architecture_pattern="Modular Monolith",
+        language="TypeScript",
+    )
+    bp = get_boilerplate(lock)
+
+    ws = tmp_path / "proj-nextjs-hooks-css"
+    ws.mkdir()
+    for rel, content in bp.items():
+        target = ws / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    (ws / "src/components/SignupForm.tsx").write_text(
+        'import { Feature } from "@/app/globals.css";\n'
+        "export default function SignupForm() {\n"
+        '  const [email, setEmail] = useState("");\n'
+        "  return <form onSubmit={(e) => e.preventDefault()}>{email}</form>;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (ws / "src/app/page.tsx").write_text(
+        'import SignupForm from "@/components/SignupForm";\n'
+        "export default function HomePage() {\n"
+        "  return <main><SignupForm /></main>;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    passed, output = run_local_workspace_checks(
+        ws, lock, ["src/components/SignupForm.tsx", "src/app/page.tsx"]
+    )
+    assert passed is False
+    assert "globals.css" in output
+    assert "useState" in output
+    assert '"use client";' in output
+
+
+def test_ollama_num_ctx_and_bottom_placed_retry_feedback(monkeypatch):
+    """Verify num_ctx=8192 is forwarded to Ollama and surgical retry prompt includes ONLY broken files."""
+    import app.flow.crews as crews_mod
+
+    reasoning_llm = crews_mod.get_reasoning_llm()
+    coding_llm = crews_mod.get_coding_llm()
+    assert reasoning_llm.additional_params.get("extra_body") == {"options": {"num_ctx": 8192}}
+    assert coding_llm.additional_params.get("extra_body") == {"options": {"num_ctx": 8192}}
+
+    captured_descriptions: list[str] = []
+
+    def fake_kickoff(self):
+        captured_descriptions.append(self.tasks[0].description)
+
+        class _Res:
+            pydantic = CodeSubmission(
+                summary="Patched only PricingTiers.tsx",
+                files=[
+                    FileArtifact(
+                        file_path="src/components/PricingTiers.tsx",
+                        content="export default function PricingTiers() { return <section />; }\n",
+                    )
+                ],
+            )
+
+        return _Res()
+
+    monkeypatch.setattr(crews_mod.Crew, "kickoff", fake_kickoff)
+
+    lock = FrameworkLock(
+        target_framework="Next.js",
+        architecture_pattern="Modular Monolith",
+        language="TypeScript",
+    )
+    state = AigentState(
+        run_id="run-retry-prompt",
+        project_id="proj-website-demo",
+        user_id="berke",
+        epic_prompt="Build dashboard",
+        lock=lock,
+        retry_count=1,
+        wbs_summary='{"HUGE_WBS_SHOULD_NOT_APPEAR_ON_RETRY": true}',
+        architecture_spec='{"HUGE_ARCH_SHOULD_NOT_APPEAR_ON_RETRY": true}',
+        submitted_files_map={
+            "src/components/Hero.tsx": "export default function Hero() { return <div className='HEALTHY_HERO_CODE' />; }\n",
+            "src/components/PricingTiers.tsx": "export default function PricingTiers() { return <section>\n",
+            "src/app/page.tsx": "export default function HomePage() { return <main className='HEALTHY_PAGE_CODE' />; }\n",
+        },
+        error_trace="Unclosed '{' opened at src/components/PricingTiers.tsx:1",
+    )
+
+    crews_mod.run_coding_crew(state, get_boilerplate(lock))
+    assert len(captured_descriptions) == 1
+    desc = captured_descriptions[0]
+    # 1. Surgical mode omits WBS, ArchitectureSpec, and healthy file source code
+    assert "HUGE_WBS_SHOULD_NOT_APPEAR_ON_RETRY" not in desc
+    assert "HUGE_ARCH_SHOULD_NOT_APPEAR_ON_RETRY" not in desc
+    assert "HEALTHY_HERO_CODE" not in desc
+    assert "HEALTHY_PAGE_CODE" not in desc
+    # 2. Only the broken file's source code is included, followed by exact QA error at bottom
+    broken_idx = desc.index("--- FILE: src/components/PricingTiers.tsx ---")
+    err_idx = desc.index("=== EXACT QA ERRORS YOU MUST FIX RIGHT NOW ===")
+    assert err_idx > broken_idx
+    assert "Unclosed '{' opened at src/components/PricingTiers.tsx:1" in desc[err_idx:]
+
+
+def test_delta_retry_patches_only_broken_file_and_auto_heals(monkeypatch, tmp_path):
+    """Attempt 1 auto-heals missing 'use client'/useState in Hero.tsx; Retry 1 patches ONLY BrokenCard.tsx while preserving Hero.tsx & page.tsx."""
+    monkeypatch.setattr(settings, "workspaces_root", str(tmp_path))
+    project_id = "proj-delta-retry"
+    register_project_owner("berke", project_id)
+
+    def fake_wbs(_state: AigentState) -> WBSOutput:
+        return WBSOutput(
+            epic_summary="Build landing page",
+            work_orders=[
+                WorkOrder(task_id="T1", title="Components", description="Hero and Card")
+            ],
+        )
+
+    def fake_arch(state: AigentState, _wbs: WBSOutput) -> ArchitectureSpec:
+        return ArchitectureSpec(
+            enforced_framework=state.lock.target_framework,
+            enforced_architecture=state.lock.architecture_pattern,
+            db_schema="none",
+            api_contracts="Hero, Card",
+            module_layout=["src/components/Hero.tsx", "src/components/Card.tsx", "src/app/page.tsx"],
+        )
+
+    attempts = 0
+
+    def fake_coding(state: AigentState, _bp: dict[str, str]) -> CodeSubmission:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            # Hero.tsx intentionally omits "use client" AND import { useState } -> auto-healed in 0 tokens!
+            # Card.tsx has an unclosed '{' -> triggers surgical retry for Card.tsx ONLY.
+            return CodeSubmission(
+                summary="Initial 3 files",
+                files=[
+                    FileArtifact(
+                        file_path="src/components/Hero.tsx",
+                        content=(
+                            "export default function Hero() {\n"
+                            '  const [count, setCount] = useState(0);\n'
+                            "  return <button onClick={() => setCount(count + 1)}>{count}</button>;\n"
+                            "}\n"
+                        ),
+                    ),
+                    FileArtifact(
+                        file_path="src/components/Card.tsx",
+                        content="export default function Card() {\n  return <div>Broken;\n",
+                    ),
+                    FileArtifact(
+                        file_path="src/app/page.tsx",
+                        content=(
+                            'import Hero from "@/components/Hero";\n'
+                            'import Card from "@/components/Card";\n'
+                            "export default function HomePage() {\n"
+                            "  return <main><Hero /><Card /></main>;\n"
+                            "}\n"
+                        ),
+                    ),
+                ],
+            )
+        # Retry #1: confirm error_trace mentions ONLY Card.tsx (Hero.tsx was auto-healed!)
+        assert "src/components/Card.tsx" in state.error_trace
+        assert "Hero.tsx" not in state.error_trace
+        # Return ONLY the 1 patched file (Card.tsx), NOT Hero.tsx or page.tsx!
+        return CodeSubmission(
+            summary="Patched only Card.tsx",
+            files=[
+                FileArtifact(
+                    file_path="src/components/Card.tsx",
+                    content="export default function Card() {\n  return <div>Fixed Card</div>;\n}\n",
+                )
+            ],
+        )
+
+    def fake_qa(
+        state: AigentState,
+        local_passed: bool,
+        local_output: str,
+        modified_files: list[str],
+    ) -> QAReport:
+        return QAReport(
+            passed=local_passed,
+            test_summary="Passed" if local_passed else "Failed static check",
+            error_trace="" if local_passed else local_output,
+        )
+
+    monkeypatch.setattr(flow_mod, "run_orchestrator_wbs_crew", fake_wbs)
+    monkeypatch.setattr(flow_mod, "run_architect_crew", fake_arch)
+    monkeypatch.setattr(flow_mod, "run_coding_crew", fake_coding)
+    monkeypatch.setattr(flow_mod, "run_qa_crew", fake_qa)
+
+    lock = FrameworkLock(
+        target_framework="Next.js",
+        architecture_pattern="Modular Monolith",
+        language="TypeScript",
+    )
+    try:
+        flow = AigentFlow()
+        flow.kickoff(
+            inputs={
+                "run_id": "run-delta-001",
+                "project_id": project_id,
+                "user_id": "berke",
+                "epic_prompt": "Build landing page",
+                "lock": lock,
+            }
+        )
+        ws = get_project_workspace(project_id)
+        assert attempts == 2
+        assert flow.state.retry_count == 1
+        assert flow.state.stage == RunStage.AWAITING_APPROVAL
+        # Verify Hero.tsx was auto-healed AND preserved across the delta retry!
+        hero_src = (ws / "src/components/Hero.tsx").read_text(encoding="utf-8")
+        assert hero_src.startswith('"use client";')
+        assert 'import { useState } from "react";' in hero_src
+        # Verify all 3 files appear in the final pending_diff for human review
+        assert "src/components/Hero.tsx" in flow.state.pending_diff
+        assert "src/components/Card.tsx" in flow.state.pending_diff
+        assert "src/app/page.tsx" in flow.state.pending_diff
+
+        # Verify approve_and_merge wipes submitted_files_map
+        flow.approve_and_merge()
+        assert flow.state.submitted_files_map == {}
+    finally:
+        rbac_manager.revoke_access("berke", project_id)
+
